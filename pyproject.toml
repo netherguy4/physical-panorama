@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "physical-panorama"
 version = "0.1.0"
-description = "Span one panorama across several monitors at true physical scale on COSMIC"
+description = "Span one panorama across several monitors at true physical scale on COSMIC and KDE Plasma 6"
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.9"
