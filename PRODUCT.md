@@ -4,11 +4,11 @@
 
 ## Platform
 
-native-desktop (Linux: COSMIC panel applet in Rust/libcosmic, KDE Plasma 6 plasmoid in QML). Not web; no iOS/Android.
+KDE Plasma 6 desktop widget.
 
 ## Users
 
-The owner and other Linux desktop users with several monitors of different sizes, resolutions and scaling, on COSMIC or KDE Plasma 6. They glance at the panel to see which panorama is showing, skip or go back, pause or resume the slideshow, and pick an image group.
+The owner and other Linux desktop users with several monitors of different sizes, resolutions and scaling, on KDE Plasma 6. They glance at the panel to see which panorama is showing, skip or go back, pause or resume the slideshow, and pick an image group.
 
 ## Product Purpose
 
@@ -20,19 +20,19 @@ Physical layout from EDID millimetres instead of logical pixels; native-resoluti
 
 ## Operating Context
 
-- The CLI `physical-panorama` (installed at `~/.local/bin/physical-panorama`) does all work; panel frontends only run its commands and read `status --json`.
+- The CLI `physical-panorama` (installed at `~/.local/bin/physical-panorama`) does all work; the widget runs its commands and reads status and monitor geometry.
 - Actions can take up to two minutes when crops must be rendered.
 - Images come from `~/Pictures/Panoramas`; first-level subfolders are groups.
 
 ## Capabilities and Constraints
 
-- Commands: next, previous, static (pause), slideshow (start, interval), configure group/interval, login-screen (Plasma, admin password once).
+- Commands: next, previous, static (pause), slideshow (start, interval), configure group/interval, calibrate monitor positions and dimensions, login-screen (admin password once).
 - An image is offered only if it fits the current monitor layout; the shown one is cropped, never swapped, on layout changes.
-- Plasma frontend: English source strings with a Russian translation. COSMIC frontend: Russian only.
+- English source strings with a Russian translation.
 
 ## Brand Commitments
 
-Frontends follow the desktop's own theme, fonts and icons; no independent brand palette or display face (see `cosmic/DESIGN.md`).
+The widget follows the Plasma theme, fonts and icons (see `plasma/DESIGN.md`).
 
 ## Evidence on Hand
 

@@ -124,3 +124,46 @@ msgstr "Группа"
 msgctxt "@label:listbox slideshow interval"
 msgid "Interval"
 msgstr "Интервал"
+
+msgctxt "@action:button"
+msgid "Calibrate Monitors…"
+msgstr "Откалибровать мониторы…"
+
+msgctxt "@title"
+msgid "Monitor Calibration"
+msgstr "Калибровка мониторов"
+
+msgctxt "@label:listbox"
+msgid "Monitor"
+msgstr "Монитор"
+
+msgid "Drag the monitors to match your desk. Measure the visible screen area, excluding the bezel."
+msgstr "Перетащите мониторы, как они стоят на столе. Измерьте видимую область экрана без рамки."
+
+msgctxt "@label:textbox"
+msgid "Left (mm)"
+msgstr "Слева (мм)"
+
+msgctxt "@label:textbox"
+msgid "Top (mm)"
+msgstr "Сверху (мм)"
+
+msgctxt "@label:textbox"
+msgid "Width (mm)"
+msgstr "Ширина (мм)"
+
+msgctxt "@label:textbox"
+msgid "Height (mm)"
+msgstr "Высота (мм)"
+
+msgctxt "@action:button"
+msgid "Use Detected Layout"
+msgstr "Сбросить к авто"
+
+msgctxt "@action:button"
+msgid "Cancel"
+msgstr "Отмена"
+
+msgctxt "@action:button"
+msgid "Apply"
+msgstr "Применить"

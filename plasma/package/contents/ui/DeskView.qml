@@ -10,10 +10,15 @@ Item {
     property var canvas: [1, 1]
     property var screens: []
     property bool busy: false
+    property bool editing: false
+    property int selected: -1
+
+    signal select(int index)
+    signal move(int index, real dx, real dy)
     property real maximumHeight: Kirigami.Units.gridUnit * 9
 
     readonly property real bezel: 2
-    readonly property real factor: Math.min((width - 2 * bezel) / canvas[0], (maximumHeight - 2 * bezel) / canvas[1])
+    readonly property real factor: Math.max(0, Math.min((width - 2 * bezel) / canvas[0], (maximumHeight - 2 * bezel) / canvas[1]))
 
     implicitHeight: Math.ceil(canvas[1] * factor + 2 * bezel)
 
@@ -40,8 +45,9 @@ Item {
                 readonly property var rect: modelData.rect
                 readonly property real inches: Math.sqrt(rect[2] * rect[2] + rect[3] * rect[3]) / 25.4
 
-                x: rect[0] * desk.factor
-                y: rect[1] * desk.factor
+                x: rect[0] * desk.factor + mover.delta.x
+                y: rect[1] * desk.factor + mover.delta.y
+                z: mover.pressed ? 2 : index === desk.selected ? 1 : 0
                 width: rect[2] * desk.factor
                 height: rect[3] * desk.factor
 
@@ -53,7 +59,7 @@ Item {
                     anchors.fill: parent
                     anchors.margins: -desk.bezel
                     radius: desk.bezel + 1
-                    color: "#16181a"
+                    color: monitor.index === desk.selected ? Kirigami.Theme.highlightColor : "#16181a"
                 }
 
                 // No crop yet: an unlit panel labelled with its connector.
@@ -64,7 +70,7 @@ Item {
 
                     PlasmaComponents.Label {
                         anchors.centerIn: parent
-                        width: parent.width - Kirigami.Units.smallSpacing * 2
+                        width: Math.max(0, parent.width - Kirigami.Units.smallSpacing * 2)
                         horizontalAlignment: Text.AlignHCenter
                         elide: Text.ElideRight
                         font: Kirigami.Theme.smallFont
@@ -76,6 +82,34 @@ Item {
                 CrossfadeImage {
                     anchors.fill: parent
                     source: monitor.modelData.image ? "file://" + monitor.modelData.image : ""
+                }
+
+                MouseArea {
+                    id: mover
+                    anchors.fill: parent
+                    enabled: desk.editing && !desk.busy
+                    cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+
+                    property point origin
+                    property point delta: Qt.point(0, 0)
+
+                    onPressed: mouse => {
+                        origin = mapToItem(desk, mouse.x, mouse.y);
+                        desk.select(monitor.index);
+                    }
+                    onPositionChanged: mouse => {
+                        if (!pressed) return;
+                        const point = mapToItem(desk, mouse.x, mouse.y);
+                        delta = Qt.point(point.x - origin.x, point.y - origin.y);
+                    }
+                    onReleased: {
+                        const dx = delta.x;
+                        const dy = delta.y;
+                        delta = Qt.point(0, 0);
+                        if (desk.factor > 0 && (dx !== 0 || dy !== 0))
+                            desk.move(monitor.index, dx / desk.factor, dy / desk.factor);
+                    }
+                    onCanceled: delta = Qt.point(0, 0)
                 }
 
                 HoverHandler { id: hover }

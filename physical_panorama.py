@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Span one panorama across several monitors at true physical scale (COSMIC, KDE Plasma 6). No resident process."""
+"""Span one panorama across several monitors at true physical scale on KDE Plasma 6. No resident process."""
 import argparse
-import ast
 import fcntl
 import hashlib
 import json
@@ -23,9 +22,7 @@ CONFIG_HOME = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config')
 DATA_HOME = Path(os.environ.get('XDG_DATA_HOME') or Path.home()/'.local/share')
 STATE = Path(os.environ.get('XDG_STATE_HOME') or Path.home()/'.local/state') / APP
 CONFIG = CONFIG_HOME / APP / 'config.json'
-COSMIC = CONFIG_HOME / 'cosmic/com.system76.CosmicBackground/v1'
 UNITS = CONFIG_HOME / 'systemd/user'
-DESKTOP = 'plasma' if 'KDE' in os.environ.get('XDG_CURRENT_DESKTOP','').split(':') else 'cosmic'
 SUFFIXES = {'.jpg','.jpeg','.png','.webp','.tif','.tiff','.avif'}
 Image.MAX_IMAGE_PIXELS = 300_000_000
 
@@ -64,35 +61,6 @@ def catalog(settings):
                          width=width, height=height, group=relative.parts[0] if len(relative.parts)>1 else 'default',
                          source=f'{stat.st_size}:{stat.st_mtime_ns}'))
     return rows
-
-
-def parse_layout(text):
-    outputs = []
-    for match in re.finditer(r'^output "([^"\n]+)" enabled=#true \{\n(.*?)^\}', text, re.M | re.S):
-        name, block = match.groups()
-        if not re.fullmatch(r'[A-Za-z0-9_-]+', name):
-            raise ValueError('Unsafe connector name')
-        def field(key):
-            found = re.search(rf'^  {key} (.+)$', block, re.M)
-            if not found: raise ValueError(f'{name}: missing {key}')
-            return found[1]
-        mode = re.search(r'^    mode (\d+) (\d+) (\d+).*current=#true', block, re.M)
-        if not mode: raise ValueError(f'{name}: missing current mode')
-        width, height, refresh = map(int, mode.groups())
-        transform = field('transform').strip('"')
-        if transform not in ('normal','90','180','270','flipped','flipped-90','flipped-180','flipped-270'):
-            raise ValueError(f'Unknown transform {transform}')
-        mm = list(map(float,field('physical').split()))
-        if transform in ('90','270','flipped-90','flipped-270'):
-            width,height = height,width
-            mm.reverse()
-        scale = float(field('scale'))
-        if scale <= 0 or width <= 0 or height <= 0: raise ValueError('Invalid geometry')
-        outputs.append(dict(name=name, pixels=[width,height], mode=list(map(int,mode.groups())),
-                            logical=[width/scale,height/scale], position=list(map(float,field('position').split())),
-                            mm=mm, scale=scale, transform=transform, primary='xwayland_primary #true' in block))
-    if not outputs: raise ValueError('No active outputs; refusing to change wallpaper')
-    return sorted(outputs,key=lambda o:o['name'])
 
 
 def parse_kscreen(data):
@@ -177,12 +145,13 @@ def physical_layout(outputs, settings):
     for o in outputs:
         o['physical_position'] = [o['physical_position'][i]-origin[i] for i in range(2)]
     canvas = [max(o['physical_position'][i]+o['mm'][i] for o in outputs) for i in range(2)]
+    if not all(math.isfinite(n) and n>0 for n in canvas): raise ValueError('Invalid physical canvas')
     return dict(outputs=outputs,canvas_mm=canvas,
                 canvas_logical=[max(o['position'][i]+o['logical'][i] for o in outputs)-min(o['position'][i] for o in outputs) for i in range(2)])
 
 
 def edid_size(data,native):
-    # ponytail: base-block timings only; add DisplayID parsing if COSMIC fallback sizes prove insufficient.
+    # ponytail: base-block timings only; add DisplayID parsing if KScreen fallback sizes prove insufficient.
     if len(data)<128 or data[:8]!=bytes.fromhex('00ffffffffffff00') or sum(data[:128])%256: return None
     sizes=[]
     for offset in (54,72,90,108):
@@ -205,7 +174,7 @@ def refine_sizes(outputs,drm=Path('/sys/class/drm')):
                 continue
             if size is not None: candidates.append(size)
         if candidates and all(size==candidates[0] for size in candidates):
-            output['mm']=list(reversed(candidates[0])) if output['transform'] in ('90','270','flipped-90','flipped-270') else candidates[0]
+            output['mm']=list(reversed(candidates[0])) if output['transform'] in ('90','270') else candidates[0]
             output['size_source']='EDID detailed timing'
     return outputs
 
@@ -220,14 +189,13 @@ def wayland_env():
     return env
 
 
+def live_outputs():
+    text = subprocess.check_output(['kscreen-doctor','-j'], text=True, timeout=10, env=wayland_env())
+    return refine_sizes(parse_kscreen(json.loads(text)))
+
+
 def geometry(settings):
-    if DESKTOP=='plasma':
-        text = subprocess.check_output(['kscreen-doctor','-j'], text=True, timeout=10, env=wayland_env())
-        return physical_layout(refine_sizes(parse_kscreen(json.loads(text))),settings)
-    randr = shutil.which('cosmic-randr')
-    if not randr: raise ValueError('cosmic-randr not found; supported desktops are COSMIC and KDE Plasma 6')
-    text = subprocess.check_output([randr,'list','--kdl'], text=True, timeout=10)
-    return physical_layout(refine_sizes(parse_layout(text)),settings)
+    return physical_layout(live_outputs(),settings)
 
 
 def framing(row, layout, settings):
@@ -313,29 +281,9 @@ def prune(rows,layout,settings,keep_days=30):
         if same or old.stat().st_mtime<cutoff: shutil.rmtree(old)
 
 
-def gallery_update(names):
-    path = CONFIG_HOME/'cosmic/com.system76.CosmicSettings.Wallpaper/v1/custom-images'
-    text = path.read_text() if path.exists() else '[]'
-    # Native RON string lists allow trailing commas, escaped apostrophes and Rust Unicode escapes.
-    text = re.sub(r'\\(?:\\|u\{([0-9a-fA-F]+)\})',
-                  lambda m: '\\U'+f'{int(m[1],16):08x}' if m[1] else m[0], text)
-    try: images = ast.literal_eval(text)
-    except (SyntaxError,ValueError) as error:
-        raise ValueError(f'Cannot read {path}; custom images left unchanged') from error
-    if not isinstance(images,list) or not all(isinstance(image,str) for image in images):
-        raise ValueError(f'Expected an image-path list in {path}; custom images left unchanged')
-    current = STATE/'current'
-    updated = [image for image in images if Path(image).parent!=current or Path(image).suffix!='.jpg']
-    updated.extend(str(current/(name+'.jpg')) for name in names)
-    if updated==images: return None
-    text = json.dumps(updated,ensure_ascii=False,indent=4)+'\n'
-    text = re.sub(r'\\(?:\\|([bf])|u([0-9a-fA-F]{4}))',
-                  lambda m: '\\u{'+(m[2] or ('8' if m[1]=='b' else 'c'))+'}' if m[1] or m[2] else m[0], text)
-    return path,text
-
-
 # Plasma desktops are matched to outputs by logical position; scripting exposes no connector names.
-PLASMA_SCRIPT = """var wanted = %s, found = {}, changed = false, previous = {};
+PLASMA_SCRIPT = """(function () {
+var wanted = %s, found = {}, changed = false, previous = {}, targets = [];
 desktops().forEach(function (d) {
     if (d.screen < 0 || d.screen >= screenCount) return;
     var g = screenGeometry(d.screen), key = Math.round(g.x) + "," + Math.round(g.y);
@@ -344,13 +292,19 @@ desktops().forEach(function (d) {
     var want = wanted[key];
     if (!want) return;
     found[key] = true;
+    targets.push({desktop: d, wallpaper: want});
+});
+var missing = Object.keys(wanted).filter(function (key) { return !found[key]; });
+if (!missing.length) targets.forEach(function (target) {
+    var d = target.desktop, want = target.wallpaper;
     if (d.wallpaperPlugin !== want.plugin) { d.wallpaperPlugin = want.plugin; changed = true; }
     d.currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];
     if (want.plugin !== "org.kde.image") return;
     if (want.image !== undefined && String(d.readConfig("Image")) !== want.image) { d.writeConfig("Image", want.image); changed = true; }
     if (want.fill !== undefined && String(d.readConfig("FillMode")) !== String(want.fill)) { d.writeConfig("FillMode", want.fill); changed = true; }
 });
-print(JSON.stringify({changed: changed, previous: previous, missing: Object.keys(wanted).filter(function (k) { return !found[k]; })}));"""
+print(JSON.stringify({changed: changed, previous: previous, missing: missing}));
+})();"""
 
 
 def plasma_wallpapers(wanted):
@@ -414,19 +368,19 @@ def login_sync(generation):
         (LOGIN/(source.name+'.tmp')).replace(LOGIN/source.name)
 
 
-def apply_plasma(layout,generation):
+def apply(layout,generation):
     current = STATE/'current'
     published = current.is_symlink() and current.resolve()==generation.resolve()
+    # Generation paths, not the stable symlink: Plasma reloads only when the URL changes.
+    wanted = {f"{round(o['position'][0])},{round(o['position'][1])}":
+              dict(plugin='org.kde.image',image=(generation.resolve()/(o['name']+'.jpg')).as_uri(),fill=2) for o in layout['outputs']}
+    result = plasma_wallpapers(wanted)
     if not published:
         link = STATE/'current.new'
         if link.is_symlink(): link.unlink()
         link.symlink_to(generation.resolve(), target_is_directory=True)
         link.replace(current)
         os.utime(generation)
-    # Generation paths, not the stable symlink: Plasma reloads only when the URL changes.
-    wanted = {f"{round(o['position'][0])},{round(o['position'][1])}":
-              dict(plugin='org.kde.image',image=(generation.resolve()/(o['name']+'.jpg')).as_uri(),fill=2) for o in layout['outputs']}
-    result = plasma_wallpapers(wanted)
     plasma_lockscreen()
     backup = STATE/'backup-plasma.json'
     if not backup.exists(): atomic(backup,json.dumps(result['previous'],indent=2,ensure_ascii=False))
@@ -434,52 +388,10 @@ def apply_plasma(layout,generation):
     return result['changed'] or not published
 
 
-def apply(layout,generation):
-    if DESKTOP=='plasma': return apply_plasma(layout,generation)
-    names = [o['name'] for o in layout['outputs']]
-    gallery = gallery_update(names)
-    # Native-size crops need no scaling; Zoom and native formatting survive Settings' normalization.
-    values = {('output.'+name): (f'(\n    output: {json.dumps(name)},\n'
-              f'    source: Path({json.dumps(str(STATE/"current"/(name+".jpg")),ensure_ascii=False)}),\n'
-              '    filter_by_theme: false,\n    rotation_frequency: 0,\n    filter_method: Lanczos,\n'
-              '    scaling_mode: Zoom,\n    sampling_method: Alphanumeric,\n)\n') for name in names}
-    values['same-on-all'] = 'false\n'
-    values['backgrounds'] = json.dumps(names)+'\n'
-    backgrounds = COSMIC/'backgrounds'
-    if backgrounds.is_file():
-        text = backgrounds.read_text()
-        try: existing = ast.literal_eval(text)
-        except (SyntaxError,ValueError): existing = None
-        if isinstance(existing,list) and all(isinstance(name,str) for name in existing) and len(existing)==len(names) and set(existing)==set(names):
-            values['backgrounds'] = text
-    current = STATE/'current'
-    if current.is_symlink() and current.resolve()==generation.resolve() and all(
-            (COSMIC/key).is_file() and (COSMIC/key).read_text().strip()==value.strip() for key,value in values.items()):
-        if gallery is not None: atomic(*gallery)
-        return False
-    COSMIC.mkdir(parents=True,exist_ok=True)
-    if not (STATE/'backup').exists():
-        shutil.copytree(COSMIC,STATE/'backup')
-    link = STATE/'current.new'
-    if link.is_symlink(): link.unlink()
-    link.symlink_to(generation.resolve(), target_is_directory=True)
-    link.replace(current)
-    os.utime(generation)
-    # Settings reapplies its selection on entry; every crop must be discoverable in its gallery.
-    if gallery is not None: atomic(*gallery)
-    for key,value in values.items():
-        if key!='backgrounds' and not ((COSMIC/key).is_file() and (COSMIC/key).read_text().strip()==value.strip()): atomic(COSMIC/key,value)
-    # The symlink publishes the complete generation first; one config event reloads every output together.
-    atomic(COSMIC/'backgrounds',values['backgrounds'])
-    return True
-
-
 def units(settings=None):
     interval = (settings or {}).get('interval',15)
     command = ' '.join('"'+str(part).replace('%','%%')+'"' for part in (sys.executable, Path(__file__).resolve()))
-    target, desktop = ('graphical-session.target','Plasma') if DESKTOP=='plasma' else ('cosmic-session.target','COSMIC')
-    # KWin rewrites kwinoutputconfig.json and cosmic-comp outputs.ron whenever monitors are connected or rearranged.
-    watched = '%E/kwinoutputconfig.json' if DESKTOP=='plasma' else '%S/cosmic-comp/outputs.ron'
+    target = 'graphical-session.target'
     session = f'After={target}\nPartOf={target}\n'
     oneshot = '[Service]\nType=oneshot\nNice=15\nIOSchedulingClass=idle\nTimeoutStartSec=900\n'
     return {
@@ -491,8 +403,8 @@ def units(settings=None):
         # No default dependencies: WantedBy plus After on the same target would form an ordering cycle.
         f'{APP}-reload.service': f'[Unit]\nDescription=Re-fit the current panorama to the monitor layout\nDefaultDependencies=no\n{session}\n'
                                  f'{oneshot}ExecStartPre=/usr/bin/sleep 2\nExecStart={command} fit\n\n[Install]\nWantedBy={target}\n',
-        f'{APP}-layout.path': f'[Unit]\nDescription=Watch the {desktop} monitor layout\nPartOf={target}\n\n'
-                              f'[Path]\nPathChanged={watched}\nUnit={APP}-reload.service\n\n[Install]\nWantedBy={target}\n',
+        f'{APP}-layout.path': f'[Unit]\nDescription=Watch the Plasma monitor layout\nPartOf={target}\n\n'
+                              f'[Path]\nPathChanged=%E/kwinoutputconfig.json\nUnit={APP}-reload.service\n\n[Install]\nWantedBy={target}\n',
     }
 
 
@@ -530,25 +442,45 @@ def history_for(state):
     return history
 
 
+def calibrate(settings,outputs,rectangles):
+    names = {output['name'] for output in outputs}
+    if not isinstance(rectangles,dict) or rectangles.keys()!=names:
+        raise ValueError('Monitor layout changed; reopen calibration to load the connected monitors')
+    for name,rect in rectangles.items():
+        if rect is None: continue
+        if (not isinstance(rect,list) or len(rect)!=4 or
+                not all(type(n) in (int,float) and -sys.float_info.max<=n<=sys.float_info.max for n in rect) or min(rect[2:])<=0):
+            raise ValueError(f'{name}: expected finite coordinates and positive dimensions in millimetres')
+    monitors = settings.setdefault('monitors',{})
+    for name in names:
+        overrides = monitors.get(name,{}).copy()
+        for key in ('position_mm','size_mm','offset_mm'):
+            overrides.pop(key,None)
+        rect = rectangles[name]
+        if rect is not None:
+            overrides.update(position_mm=rect[:2],size_mm=rect[2:])
+        if overrides:
+            monitors[name] = overrides
+        else:
+            monitors.pop(name,None)
+
+
 def applet_status(settings):
     state = json.loads((STATE/'state.json').read_text()) if (STATE/'state.json').exists() else {}
-    layout = state.get('layout') or geometry(settings)
+    active = (STATE/'backup-plasma.json').is_file() and (STATE/'current').is_dir()
+    layout = (state.get('layout') if active else None) or geometry(settings)
     rows = catalog(settings)
     eligible = [row for row in rows if framing(row,layout,settings)['valid']]
     groups = ['all']+sorted({row.get('group','default') for row in rows}-{'all'})
     group = settings.get('group','all')
     selected = {row['id'] for row in eligible if group=='all' or row.get('group','default')==group}
     outputs = layout['outputs']
-    active = bool(outputs) and (STATE/'current').is_symlink() and (DESKTOP=='plasma' or all(
-        (COSMIC/('output.'+output['name'])).is_file() and
-        json.dumps(str(STATE/'current'/(output['name']+'.jpg')),ensure_ascii=False) in
-        (COSMIC/('output.'+output['name'])).read_text() for output in outputs))
     generation = state.get('generation') if active else None
     # Physical rectangles in mm plus the shown crop: panel frontends draw the desk from these.
     screens = [dict(name=o['name'],rect=[*o['physical_position'],*o['mm']],
                     image=str(Path(generation)/(o['name']+'.jpg')) if generation else None) for o in outputs]
     return dict(panorama=state.get('panorama'),title=state.get('title'),active=active,
-                canvas=layout['canvas_mm'],screens=screens,login_screen=os.access(LOGIN,os.W_OK) if DESKTOP=='plasma' else None,
+                canvas=layout['canvas_mm'],screens=screens,login_screen=os.access(LOGIN,os.W_OK),
                 slideshow=timer_active(),interval=settings.get('interval',15),group=group,
                 groups=[dict(id=name,count=sum(name=='all' or row.get('group','default')==name for row in eligible)) for name in groups],
                 eligible=len(selected),can_previous=any(item in selected and item!=state.get('panorama') for item in history_for(state)[:-1]))
@@ -556,7 +488,7 @@ def applet_status(settings):
 
 def main():
     parser = argparse.ArgumentParser(prog=APP, description=__doc__)
-    parser.add_argument('command',nargs='?',default='next',choices=['next','previous','configure','fit','reload','layout','status','list','render','restore','prepare','static','slideshow','login-screen'])
+    parser.add_argument('command',nargs='?',default='next',choices=['next','previous','configure','calibrate','fit','reload','layout','status','list','render','restore','prepare','static','slideshow','login-screen'])
     parser.add_argument('--id',help='Select an image by catalog ID (see list)')
     parser.add_argument('--group',help='Override the configured group for this run ("all" for every image)')
     parser.add_argument('--destination',type=Path,help='Offline render directory; does not apply')
@@ -564,7 +496,12 @@ def main():
     parser.add_argument('--json',action='store_true',help='Machine-readable applet status')
     parser.add_argument('--interval',type=int,help='Slideshow interval in minutes (1–1440), saved to configuration')
     parser.add_argument('--scheduled',action='store_true',help='Timer invocation: skip changes before the configured interval')
+    parser.add_argument('--monitors',help='Calibration JSON: connector to [x, y, width, height] in mm, or null per connector to reset')
     args = parser.parse_args()
+    if args.command=='calibrate' and args.monitors is None: parser.error('calibrate requires --monitors')
+    if args.monitors is not None and args.command!='calibrate': parser.error('--monitors requires calibrate')
+    if args.command=='calibrate' and (args.id is not None or args.group is not None):
+        parser.error('calibrate uses the current panorama and group')
     if args.fast and args.command not in ('reload','prepare'): parser.error('--fast requires reload or prepare')
     if args.json and args.command!='status': parser.error('--json requires status')
     if args.scheduled and args.command!='next': parser.error('--scheduled requires next')
@@ -572,14 +509,19 @@ def main():
         parser.error('--interval requires configure or slideshow and a value from 1 to 1440')
     if args.command=='configure' and args.group is None and args.interval is None:
         parser.error('configure requires --group or --interval')
+    desktop = os.environ.get('XDG_CURRENT_DESKTOP')
+    if desktop and 'KDE' not in desktop.split(':'):
+        raise ValueError('Physical Panorama requires KDE Plasma 6')
     settings = json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
+    if args.command=='layout':
+        print(json.dumps(geometry(settings),indent=2))
+        return
     if args.command=='status':
         # State is atomically replaced; taking the render lock here would freeze the applet during preparation.
         print(json.dumps(applet_status(settings),ensure_ascii=False) if args.json else
               (STATE/'state.json').read_text() if (STATE/'state.json').exists() else 'No panorama applied yet')
         return
     if args.command=='login-screen':
-        if DESKTOP!='plasma': raise ValueError('login-screen supports Plasma Login Manager only')
         login_screen_install()
         if (STATE/'current').is_symlink(): login_sync(STATE/'current')
         print(f'Login screen shows the current panorama; crops are copied to {LOGIN} on every change'); return
@@ -612,7 +554,7 @@ def main():
         if args.command=='configure' and args.group is None:
             save_settings(settings)
             print(f"Slideshow interval: {settings['interval']} minutes"); return
-        if args.command=='restore' and DESKTOP=='plasma':
+        if args.command=='restore':
             backup = STATE/'backup-plasma.json'
             if not backup.is_file(): raise ValueError('No wallpaper backup')
             previous = json.loads(backup.read_text())
@@ -621,22 +563,16 @@ def main():
             backup.unlink()
             print('Automatic changes disabled; previous Plasma wallpapers restored')
             return
-        if args.command=='restore':
-            if not (STATE/'backup').is_dir(): raise ValueError('No wallpaper backup')
-            gallery = gallery_update([])
-            backup_names = {p.name for p in (STATE/'backup').iterdir()}
-            for path in COSMIC.iterdir():
-                if (path.name.startswith('output.') or path.name in ('backgrounds','same-on-all')) and path.name not in backup_names:
-                    path.unlink()
-            for path in (STATE/'backup').iterdir(): atomic(COSMIC/path.name,path.read_text())
-            if gallery is not None: atomic(*gallery)
-            print('Automatic changes disabled; previous COSMIC wallpaper configuration restored')
-            return
+        if args.command=='calibrate':
+            outputs = live_outputs()
+            calibrate(settings,outputs,json.loads(args.monitors))
+            calibrated_layout = physical_layout(outputs,settings)
+            if not (STATE/'backup-plasma.json').is_file():
+                atomic(CONFIG,json.dumps(settings,indent=2)+'\n')
+                return
         # Hotplug happens in steps (one output, then the rest); re-fit until the layout stops changing.
         for _ in range(10):
-            layout = geometry(settings)
-            if args.command=='layout':
-                print(json.dumps(layout,indent=2)); return
+            layout = calibrated_layout if args.command=='calibrate' else geometry(settings)
             rows = catalog(settings)
             group = args.group if args.group is not None else settings.get('group','all')
             if args.command=='configure': settings['group']=group
@@ -656,7 +592,8 @@ def main():
                 print(f'Cache ready: {len(eligible)} suitable panoramas'); return
             state = json.loads((STATE/'state.json').read_text()) if (STATE/'state.json').exists() else {}
             history = history_for(state)
-            desired = args.id or (state.get('panorama') if args.command in ('fit','reload','static') else None)
+            refit = args.command in ('fit','reload','static','calibrate') and not args.id
+            desired = args.id or (state.get('panorama') if refit else None)
             if args.command=='previous':
                 available = {row['id'] for row in eligible}
                 history = history[:-1]
@@ -664,11 +601,11 @@ def main():
                 if not history: raise ValueError('No previous suitable panorama in this group')
                 desired = history[-1]
             # Suitability only governs picking new images; the shown one is cropped to any layout (e.g. one monitor left).
-            keep = args.command in ('fit','reload','static') and not args.id
-            row = next((r for r in rows if r['id']==desired and (keep or framing(r,layout,settings)['valid'])),None)
+            row = next((r for r in rows if r['id']==desired and (refit or framing(r,layout,settings)['valid'])),None)
             if args.id and row is None: raise ValueError('Requested panorama is unsuitable or unknown')
             seen = state.get('seen',[])
             if row is None:
+                if args.command=='calibrate': raise ValueError('The current panorama is no longer in the image collection')
                 if not eligible: raise ValueError(unsuitable)
                 available = [r for r in eligible if r['id'] not in seen and r['id']!=state.get('panorama')]
                 if not available:
@@ -688,6 +625,7 @@ def main():
             atomic(STATE/'state.json',json.dumps(dict(panorama=row['id'],title=row['title'],updated=time.time(),
                 eligible=len(eligible),collection=len(rows),seen=seen,history=history[-50:],layout=layout,generation=str(generation)),indent=2))
             if args.command=='configure': save_settings(settings)
+            if args.command=='calibrate': atomic(CONFIG,json.dumps(settings,indent=2)+'\n')
             verb = 'Applied' if changed else 'Already showing'
             print(f"{verb} {row['id']} on {', '.join(o['name'] for o in layout['outputs'])}; {len(eligible)} suitable panoramas",flush=True)
             if args.command=='static':

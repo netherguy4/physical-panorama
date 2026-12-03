@@ -14,7 +14,7 @@
         "License": "MIT",
         "Name": "Physical Panorama",
         "Name[ru]": "Физическая панорама",
-        "Version": "1",
+        "Version": "0.2.0",
         "Website": "https://github.com/netherguy4/physical-panorama"
     },
     "X-Plasma-API-Minimum-Version": "6.0"
