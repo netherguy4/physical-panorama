@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -388,6 +389,31 @@ def plasma_lockscreen_restore():
     backup.unlink()
 
 
+# Plasma Login's greeter runs as its own user and cannot read the home; `login-screen` creates this shared directory once.
+LOGIN = Path('/var/lib/physical-panorama')
+LOGIN_QML = LOCK_FILES['contents/ui/main.qml'].replace(
+    'StandardPaths.writableLocation(StandardPaths.GenericStateLocation)\n            + "/physical-panorama/current/"',
+    f'"file://{LOGIN}/"')
+
+
+def login_screen_install():
+    # Root once via polkit: user-owned shared directory, greeter-visible plugin copy (same ID; the user's own copy wins in the session).
+    script = ('set -e\ninstall -d -o "$4" -g "$5" -m 755 "$3"\n'
+              'for f in metadata.json contents/ui/main.qml; do install -D -m 644 "$1/$f" "$2/$f"; done\n'
+              'kwriteconfig6 --file /etc/plasmalogin.conf --group Greeter --key WallpaperPluginId "$6"\n')
+    with tempfile.TemporaryDirectory() as staging:
+        atomic(Path(staging)/'metadata.json',LOCK_FILES['metadata.json'])
+        atomic(Path(staging)/'contents/ui/main.qml',LOGIN_QML)
+        subprocess.run(['pkexec','/bin/sh','-c',script,'sh',staging,f'/usr/local/share/plasma/wallpapers/{LOCK_PLUGIN}',
+                        str(LOGIN),str(os.getuid()),str(os.getgid()),LOCK_PLUGIN],check=True)
+
+
+def login_sync(generation):
+    for source in Path(generation).glob('*.jpg'):
+        shutil.copyfile(source,LOGIN/(source.name+'.tmp'))
+        (LOGIN/(source.name+'.tmp')).replace(LOGIN/source.name)
+
+
 def apply_plasma(layout,generation):
     current = STATE/'current'
     published = current.is_symlink() and current.resolve()==generation.resolve()
@@ -404,6 +430,7 @@ def apply_plasma(layout,generation):
     plasma_lockscreen()
     backup = STATE/'backup-plasma.json'
     if not backup.exists(): atomic(backup,json.dumps(result['previous'],indent=2,ensure_ascii=False))
+    if os.access(LOGIN,os.W_OK): login_sync(generation)
     return result['changed'] or not published
 
 
@@ -524,7 +551,7 @@ def applet_status(settings):
 
 def main():
     parser = argparse.ArgumentParser(prog=APP, description=__doc__)
-    parser.add_argument('command',nargs='?',default='next',choices=['next','previous','configure','fit','reload','layout','status','list','render','restore','prepare','static','slideshow'])
+    parser.add_argument('command',nargs='?',default='next',choices=['next','previous','configure','fit','reload','layout','status','list','render','restore','prepare','static','slideshow','login-screen'])
     parser.add_argument('--id',help='Select an image by catalog ID (see list)')
     parser.add_argument('--group',help='Override the configured group for this run ("all" for every image)')
     parser.add_argument('--destination',type=Path,help='Offline render directory; does not apply')
@@ -546,6 +573,11 @@ def main():
         print(json.dumps(applet_status(settings),ensure_ascii=False) if args.json else
               (STATE/'state.json').read_text() if (STATE/'state.json').exists() else 'No panorama applied yet')
         return
+    if args.command=='login-screen':
+        if DESKTOP!='plasma': raise ValueError('login-screen supports Plasma Login Manager only')
+        login_screen_install()
+        if (STATE/'current').is_symlink(): login_sync(STATE/'current')
+        print(f'Login screen shows the current panorama; crops are copied to {LOGIN} on every change'); return
     STATE.mkdir(parents=True,exist_ok=True)
     if args.command=='static': install_units(settings)
     if args.command in ('restore','static'):

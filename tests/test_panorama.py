@@ -371,6 +371,15 @@ with tempfile.TemporaryDirectory() as directory:
     package=panorama.DATA_HOME/'plasma/wallpapers'/panorama.LOCK_PLUGIN
     assert lock_config['plugin']==panorama.LOCK_PLUGIN and (package/'contents/ui/main.qml').is_file()
     assert json.loads((package/'metadata.json').read_text())['KPlugin']['Id']==panorama.LOCK_PLUGIN
+    # Login screen: no sync until `login-screen` created the shared directory, then every apply copies the crops.
+    assert '"file:///var/lib/physical-panorama/" + Screen.name' in panorama.LOGIN_QML
+    panorama.LOGIN=Path(directory)/'login'
+    (generation/'eDP-1.jpg').write_bytes(b'crop')
+    original_apply(plasma_layout,generation)
+    assert not panorama.LOGIN.exists()
+    panorama.LOGIN.mkdir()
+    original_apply(plasma_layout,generation)
+    assert (panorama.LOGIN/'eDP-1.jpg').read_bytes()==b'crop' and not list(panorama.LOGIN.glob('*.tmp'))
     # The lock screen originally used Plasma's default; restore must delete the key, not write an empty plugin.
     assert json.loads((panorama.STATE/'backup-lockscreen.json').read_text())=={'plugin':''}
     panorama.plasma_lockscreen_restore()
