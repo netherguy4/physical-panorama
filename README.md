@@ -61,7 +61,7 @@ physical-panorama prepare               # pre-render crops for all fitting image
 physical-panorama reload --fast         # re-fit the current image, then prepare the rest in parallel
 physical-panorama layout                # print the detected physical layout
 physical-panorama status                # current panorama
-physical-panorama status --json         # applet state, available groups and timer status
+physical-panorama status --json         # panel widget state: monitors and crops, groups, timer status
 physical-panorama restore               # disable automation, restore the previous wallpaper
 physical-panorama login-screen          # Plasma: show the panorama on the login screen too (asks for the admin password once)
 ```
@@ -136,7 +136,7 @@ COSMIC 1.8 can still briefly redraw all wallpapers when opening this page: its b
 
 Each monitor's crop is set as that screen's `org.kde.image` wallpaper through one `org.kde.PlasmaShell.evaluateScript` call, so all screens switch together. Plasma's scripting API has no connector names, so desktops are matched to outputs by logical position. The previous wallpapers are saved to `~/.local/state/physical-panorama/backup-plasma.json` on the first apply; `restore` writes them back. The lock screen uses one wallpaper config for every screen, so the tool installs a small wallpaper plugin (`io.github.netherguy4.PhysicalPanorama` in `~/.local/share/plasma/wallpapers/`) that shows `current/<connector>.jpg` for the screen it runs on, and selects it in `kscreenlockerrc`; `restore` brings back the previous lock screen wallpaper.
 
-The Plasma Login Manager greeter runs as the `plasmalogin` user and cannot read your home. `login-screen` asks for the admin password once to create `/var/lib/physical-panorama` (owned by you), install the same plugin to `/usr/local/share/plasma/wallpapers/` for the greeter, and select it in `/etc/plasmalogin.conf`; it shows `/var/lib/physical-panorama/<connector>.jpg`. From then on every apply copies the current crops there. To undo, pick another wallpaper in System Settings → Login Screen and delete `/var/lib/physical-panorama`. The COSMIC panel applet and Settings gallery registration are COSMIC-only.
+The Plasma Login Manager greeter runs as the `plasmalogin` user and cannot read your home. `login-screen` asks for the admin password once to create `/var/lib/physical-panorama` (owned by you), install the same plugin to `/usr/local/share/plasma/wallpapers/` for the greeter, and select it in `/etc/plasmalogin.conf`; it shows `/var/lib/physical-panorama/<connector>.jpg`. From then on every apply copies the current crops there. To undo, pick another wallpaper in System Settings → Login Screen and delete `/var/lib/physical-panorama`. Settings gallery registration is COSMIC-only.
 
 ## Other desktops
 
@@ -154,6 +154,10 @@ The native [panel applet](cosmic/README.md) provides previous/next, slideshow pa
 `status --json` reads atomically published state without waiting for cache preparation. Group counts use the last applied monitor layout. History skips missing images and images that no longer fit the selected group. Intervals are whole minutes from 1 to 1440; the default is 15. Existing monitor calibration and other configuration keys are preserved when changing a group or interval.
 
 Starting a slideshow keeps the current wallpaper until the first interval. Editing the interval does not request an immediate image change; scheduled changes wait at least that interval after the latest selection or configuration edit.
+
+## KDE Plasma panel widget
+
+The [Plasma widget](plasma/README.md) has the same controls plus a desk view of your monitors at physical scale, wheel and middle-click switching on the panel icon, and a button for `login-screen`. Install it with `plasma/install.sh`, then add **Physical Panorama** to a panel.
 
 ## Development
 

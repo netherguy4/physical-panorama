@@ -1,0 +1,126 @@
+# Russian translation of the Physical Panorama plasmoid.
+msgid ""
+msgstr ""
+"Project-Id-Version: physical-panorama\n"
+"Language: ru\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+msgctxt "@info:tooltip connector and diagonal"
+msgid "%1, %2″"
+msgstr "%1, %2″"
+
+msgid "Slideshow: every %1 minute"
+msgid_plural "Slideshow: every %1 minutes"
+msgstr[0] "Слайд-шоу: каждую %1 минуту"
+msgstr[1] "Слайд-шоу: каждые %1 минуты"
+msgstr[2] "Слайд-шоу: каждые %1 минут"
+
+msgid "Slideshow paused"
+msgstr "Слайд-шоу на паузе"
+
+msgid "Unreadable status from physical-panorama: %1"
+msgstr "Непонятный ответ physical-panorama: %1"
+
+msgid "physical-panorama did not answer in time."
+msgstr "physical-panorama не ответил вовремя."
+
+msgid "physical-panorama is not installed in ~/.local/bin."
+msgstr "physical-panorama не установлен в ~/.local/bin."
+
+msgid "physical-panorama exited with code %1."
+msgstr "physical-panorama завершился с кодом %1."
+
+msgctxt "@item:inlistbox every image group"
+msgid "All"
+msgstr "Все"
+
+msgid "%1 minute"
+msgid_plural "%1 minutes"
+msgstr[0] "%1 минута"
+msgstr[1] "%1 минуты"
+msgstr[2] "%1 минут"
+
+msgid "Physical Panorama"
+msgstr "Физическая панорама"
+
+msgid "Scroll or middle-click to switch"
+msgstr "Колесо или средний клик — переключить"
+
+msgid "Reading panorama status…"
+msgstr "Читаю состояние панорамы…"
+
+msgid "Could not read panorama status"
+msgstr "Не удалось прочитать состояние панорамы"
+
+msgid "Could not read panorama status: %1"
+msgstr "Не удалось прочитать состояние панорамы: %1"
+
+msgid "The change was not applied: %1"
+msgstr "Изменение не применено: %1"
+
+msgid "Retry"
+msgstr "Повторить"
+
+msgid "No panorama applied"
+msgstr "Панорама не применена"
+
+msgid "Untitled image"
+msgstr "Изображение без названия"
+
+msgid "%1 image fits these monitors"
+msgid_plural "%1 images fit these monitors"
+msgstr[0] "%1 изображение подходит этим мониторам"
+msgstr[1] "%1 изображения подходят этим мониторам"
+msgstr[2] "%1 изображений подходят этим мониторам"
+
+msgctxt "@action:button previous panorama"
+msgid "Previous"
+msgstr "Назад"
+
+msgctxt "@action:button stop the slideshow"
+msgid "Pause"
+msgstr "Пауза"
+
+msgctxt "@action:button start the slideshow"
+msgid "Start"
+msgstr "Запустить"
+
+msgctxt "@action:button next panorama"
+msgid "Next"
+msgstr "Далее"
+
+msgid "Preparing a new image can take up to two minutes."
+msgstr "Подготовка нового изображения может занять до двух минут."
+
+msgid "No image in this group fits the current monitor layout. Choose another group."
+msgstr "В этой группе нет изображений для текущей раскладки мониторов. Выберите другую группу."
+
+msgctxt "@label:listbox image group"
+msgid "Group:"
+msgstr "Группа:"
+
+msgctxt "@item:inlistbox group name and image count"
+msgid "%1 (%2)"
+msgstr "%1 (%2)"
+
+msgctxt "@label:listbox slideshow interval"
+msgid "Interval:"
+msgstr "Интервал:"
+
+msgctxt "@action:button"
+msgid "Show on Login Screen…"
+msgstr "Показывать на экране входа…"
+
+msgid "Asks for the administrator password once."
+msgstr "Один раз запросит пароль администратора."
+
+msgctxt "@label:listbox image group"
+msgid "Group"
+msgstr "Группа"
+
+msgctxt "@label:listbox slideshow interval"
+msgid "Interval"
+msgstr "Интервал"

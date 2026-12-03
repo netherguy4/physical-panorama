@@ -274,7 +274,10 @@ with tempfile.TemporaryDirectory() as temporary:
  call('configure','--group','all','--interval','30')
  assert json.loads(panorama.CONFIG.read_text())['custom']=={'preserve':True}
  assert 'OnUnitActiveSec=30min' in (panorama.UNITS/'physical-panorama.timer').read_text()
- assert json.loads(call('status','--json'))['active']
+ status=json.loads(call('status','--json'))
+ assert status['active'] and status['login_screen'] is None
+ # Desk view: every live screen has its physical rect and an existing crop of the shown generation.
+ assert status['screens'] and all(len(screen['rect'])==4 and Path(screen['image']).is_file() for screen in status['screens'])
  call('next','--id','other1');call('next','--id','other2')
  assert json.loads(call('status','--json'))['can_previous']
  call('previous')

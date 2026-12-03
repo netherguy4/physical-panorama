@@ -4,3 +4,4 @@ build/
 dist/
 .venv/
 target/
+plasma/package/contents/locale/

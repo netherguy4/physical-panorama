@@ -543,7 +543,12 @@ def applet_status(settings):
         (COSMIC/('output.'+output['name'])).is_file() and
         json.dumps(str(STATE/'current'/(output['name']+'.jpg')),ensure_ascii=False) in
         (COSMIC/('output.'+output['name'])).read_text() for output in outputs))
+    generation = state.get('generation') if active else None
+    # Physical rectangles in mm plus the shown crop: panel frontends draw the desk from these.
+    screens = [dict(name=o['name'],rect=[*o['physical_position'],*o['mm']],
+                    image=str(Path(generation)/(o['name']+'.jpg')) if generation else None) for o in outputs]
     return dict(panorama=state.get('panorama'),title=state.get('title'),active=active,
+                canvas=layout['canvas_mm'],screens=screens,login_screen=os.access(LOGIN,os.W_OK) if DESKTOP=='plasma' else None,
                 slideshow=timer_active(),interval=settings.get('interval',15),group=group,
                 groups=[dict(id=name,count=sum(name=='all' or row.get('group','default')==name for row in eligible)) for name in groups],
                 eligible=len(selected),can_previous=any(item in selected and item!=state.get('panorama') for item in history_for(state)[:-1]))

@@ -1,0 +1,21 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "netherguy4"
+            }
+        ],
+        "Category": "Utilities",
+        "Description": "Shows and switches the panorama spanned across your monitors at physical scale",
+        "Description[ru]": "Показывает и переключает панораму, растянутую по мониторам в физическом масштабе",
+        "Icon": "preferences-desktop-wallpaper",
+        "Id": "io.github.netherguy4.PhysicalPanorama.Applet",
+        "License": "MIT",
+        "Name": "Physical Panorama",
+        "Name[ru]": "Физическая панорама",
+        "Version": "1",
+        "Website": "https://github.com/netherguy4/physical-panorama"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
