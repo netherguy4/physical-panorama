@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import physical_panorama as panorama
+panorama.DESKTOP='cosmic'
 from PIL import Image
 from physical_panorama import parse_layout,physical_layout,framing,source_box
 
@@ -318,3 +319,63 @@ with tempfile.TemporaryDirectory() as temporary:
   assert panorama.CONFIG.read_text()==before
  panorama.subprocess.run=original_run;sys.argv=saved_argv
 print('PASS: native modes, fractional scale, offsets, unequal physical sizes, continuous seams, rotation, stacking, disabled outputs, EDID, calibration, suitability, folder/manifest catalogs, units, idempotent apply, gallery registration/restore, native RON escapes, stepwise hotplug, multi-layout cache')
+
+# KDE Plasma backend: KScreen layout, units and wallpaper writes (plasmashell is mocked).
+def kscreen(name,width,height,x,y,scale,rotation,mm,priority,enabled=True):
+    return dict(name=name,enabled=enabled,connected=True,currentModeId='1',rotation=rotation,scale=scale,priority=priority,
+                pos=dict(x=x,y=y),sizeMM=dict(width=mm[0],height=mm[1]),
+                modes=[dict(id='0',size=dict(width=640,height=480),refreshRate=60.0),
+                       dict(id='1',size=dict(width=width,height=height),refreshRate=119.88)])
+screens=dict(outputs=[kscreen('DP-1',3840,2160,1920,0,1.5,1,(597,336),1),kscreen('HDMI-A-1',1920,1080,0,0,1.0,2,(531,299),2),
+                      kscreen('eDP-1',1920,1200,4480,480,1.25,1,(302,189),3),kscreen('DP-2',1920,1080,0,0,1,1,(1,1),4,enabled=False)])
+plasma_outputs={o['name']:o for o in panorama.parse_kscreen(screens)}
+assert sorted(plasma_outputs)==['DP-1','HDMI-A-1','eDP-1']
+assert plasma_outputs['DP-1']['primary'] and plasma_outputs['DP-1']['logical']==[2560,1440] and plasma_outputs['DP-1']['mode']==[3840,2160,119880]
+assert plasma_outputs['HDMI-A-1']['pixels']==[1080,1920] and plasma_outputs['HDMI-A-1']['mm']==[299,531] and plasma_outputs['HDMI-A-1']['transform']=='90'
+assert plasma_outputs['HDMI-A-1']['mode'][:2]==[1920,1080]
+try: panorama.parse_kscreen(dict(outputs=[kscreen('DP-1;x',1920,1080,0,0,1,1,(1,1),1)]));raise AssertionError('unsafe name accepted')
+except ValueError: pass
+try: panorama.parse_kscreen(dict(outputs=[]));raise AssertionError('empty layout accepted')
+except ValueError: pass
+panorama.DESKTOP='plasma'
+plasma_units=panorama.units({'interval':30})
+assert 'PathChanged=%E/kwinoutputconfig.json' in plasma_units['physical-panorama-layout.path']
+assert all('cosmic' not in body for body in plasma_units.values())
+assert 'WantedBy=graphical-session.target' in plasma_units['physical-panorama.timer'] and 'OnActiveSec=30min' in plasma_units['physical-panorama.timer']
+with tempfile.TemporaryDirectory() as directory:
+    panorama.STATE=Path(directory)
+    generation=panorama.STATE/'generations'/'g1';generation.mkdir(parents=True)
+    plasma_layout=physical_layout(list(plasma_outputs.values()),{})
+    calls=[]
+    def fake(wanted,previous={'0,0':dict(plugin='org.kde.image',image='file:///old.jpg',fill=2)}):
+        calls.append(wanted)
+        return dict(changed=len(calls)==1,previous=previous,missing=[])
+    panorama.plasma_wallpapers=fake
+    panorama.DATA_HOME=Path(directory)/'data'
+    lock_config={}
+    def fake_run(command,**kwargs):
+        if command[0]=='kwriteconfig6':
+            if command[-1]=='--delete': lock_config.pop('plugin',None)
+            else: lock_config['plugin']=command[-1]
+        return panorama.subprocess.CompletedProcess(command,0)
+    saved_run,saved_output=panorama.subprocess.run,panorama.subprocess.check_output
+    panorama.subprocess.run=fake_run
+    panorama.subprocess.check_output=lambda command,**kwargs:lock_config.get('plugin','')+'\n'
+    assert original_apply(plasma_layout,generation)
+    assert set(calls[0])=={'1920,0','0,0','4480,480'}
+    assert calls[0]['4480,480']['image']==(generation.resolve()/'eDP-1.jpg').as_uri()
+    assert (panorama.STATE/'current').resolve()==generation.resolve()
+    assert json.loads((panorama.STATE/'backup-plasma.json').read_text())['0,0']['image']=='file:///old.jpg'
+    # Unchanged generation and wallpapers: nothing to report, backup keeps the original wallpaper.
+    assert not original_apply(plasma_layout,generation)
+    package=panorama.DATA_HOME/'plasma/wallpapers'/panorama.LOCK_PLUGIN
+    assert lock_config['plugin']==panorama.LOCK_PLUGIN and (package/'contents/ui/main.qml').is_file()
+    assert json.loads((package/'metadata.json').read_text())['KPlugin']['Id']==panorama.LOCK_PLUGIN
+    # The lock screen originally used Plasma's default; restore must delete the key, not write an empty plugin.
+    assert json.loads((panorama.STATE/'backup-lockscreen.json').read_text())=={'plugin':''}
+    panorama.plasma_lockscreen_restore()
+    assert 'plugin' not in lock_config and not (panorama.STATE/'backup-lockscreen.json').exists()
+    panorama.subprocess.run,panorama.subprocess.check_output=saved_run,saved_output
+panorama.DESKTOP='cosmic'
+print('plasma backend ok')
+

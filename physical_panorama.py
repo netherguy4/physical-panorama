@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Span one panorama across several monitors at true physical scale (COSMIC). No resident process."""
+"""Span one panorama across several monitors at true physical scale (COSMIC, KDE Plasma 6). No resident process."""
 import argparse
 import ast
 import fcntl
@@ -19,10 +19,12 @@ from PIL import Image
 
 APP = 'physical-panorama'
 CONFIG_HOME = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config')
+DATA_HOME = Path(os.environ.get('XDG_DATA_HOME') or Path.home()/'.local/share')
 STATE = Path(os.environ.get('XDG_STATE_HOME') or Path.home()/'.local/state') / APP
 CONFIG = CONFIG_HOME / APP / 'config.json'
 COSMIC = CONFIG_HOME / 'cosmic/com.system76.CosmicBackground/v1'
 UNITS = CONFIG_HOME / 'systemd/user'
+DESKTOP = 'plasma' if 'KDE' in os.environ.get('XDG_CURRENT_DESKTOP','').split(':') else 'cosmic'
 SUFFIXES = {'.jpg','.jpeg','.png','.webp','.tif','.tiff','.avif'}
 Image.MAX_IMAGE_PIXELS = 300_000_000
 
@@ -88,6 +90,32 @@ def parse_layout(text):
         outputs.append(dict(name=name, pixels=[width,height], mode=list(map(int,mode.groups())),
                             logical=[width/scale,height/scale], position=list(map(float,field('position').split())),
                             mm=mm, scale=scale, transform=transform, primary='xwayland_primary #true' in block))
+    if not outputs: raise ValueError('No active outputs; refusing to change wallpaper')
+    return sorted(outputs,key=lambda o:o['name'])
+
+
+def parse_kscreen(data):
+    rotations = {1:'normal',2:'90',4:'180',8:'270'}
+    outputs = []
+    for o in data.get('outputs',[]):
+        if not (o.get('enabled') and o.get('connected')): continue
+        name = o['name']
+        if not re.fullmatch(r'[A-Za-z0-9_-]+', name): raise ValueError('Unsafe connector name')
+        mode = next((m for m in o.get('modes',[]) if m['id']==o.get('currentModeId')),None)
+        if not mode: raise ValueError(f'{name}: missing current mode')
+        width,height = mode['size']['width'],mode['size']['height']
+        transform = rotations.get(o.get('rotation'))
+        if not transform: raise ValueError(f"Unknown rotation {o.get('rotation')}")
+        mm = [float(o['sizeMM']['width']),float(o['sizeMM']['height'])]
+        native = [width,height,round(mode['refreshRate']*1000)]
+        if transform in ('90','270'):
+            width,height = height,width
+            mm.reverse()
+        scale = float(o['scale'])
+        if scale <= 0 or width <= 0 or height <= 0: raise ValueError('Invalid geometry')
+        outputs.append(dict(name=name, pixels=[width,height], mode=native, logical=[width/scale,height/scale],
+                            position=[float(o['pos']['x']),float(o['pos']['y'])], mm=mm, scale=scale,
+                            transform=transform, primary=o.get('priority')==1))
     if not outputs: raise ValueError('No active outputs; refusing to change wallpaper')
     return sorted(outputs,key=lambda o:o['name'])
 
@@ -181,9 +209,22 @@ def refine_sizes(outputs,drm=Path('/sys/class/drm')):
     return outputs
 
 
+def wayland_env():
+    env = dict(os.environ)
+    if not env.get('WAYLAND_DISPLAY'):
+        # Shells outside the session (SSH, IDE terminals) lack it; KScreen needs the compositor socket.
+        runtime = Path(env.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
+        sockets = sorted(p.name for p in runtime.glob('wayland-*') if not p.name.endswith('.lock'))
+        if sockets: env['WAYLAND_DISPLAY'] = sockets[0]
+    return env
+
+
 def geometry(settings):
+    if DESKTOP=='plasma':
+        text = subprocess.check_output(['kscreen-doctor','-j'], text=True, timeout=10, env=wayland_env())
+        return physical_layout(refine_sizes(parse_kscreen(json.loads(text))),settings)
     randr = shutil.which('cosmic-randr')
-    if not randr: raise ValueError('cosmic-randr not found; only the COSMIC desktop is supported')
+    if not randr: raise ValueError('cosmic-randr not found; supported desktops are COSMIC and KDE Plasma 6')
     text = subprocess.check_output([randr,'list','--kdl'], text=True, timeout=10)
     return physical_layout(refine_sizes(parse_layout(text)),settings)
 
@@ -292,7 +333,82 @@ def gallery_update(names):
     return path,text
 
 
+# Plasma desktops are matched to outputs by logical position; scripting exposes no connector names.
+PLASMA_SCRIPT = """var wanted = %s, found = {}, changed = false, previous = {};
+desktops().forEach(function (d) {
+    if (d.screen < 0 || d.screen >= screenCount) return;
+    var g = screenGeometry(d.screen), key = Math.round(g.x) + "," + Math.round(g.y);
+    d.currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];
+    previous[key] = {plugin: d.wallpaperPlugin, image: d.readConfig("Image"), fill: d.readConfig("FillMode")};
+    var want = wanted[key];
+    if (!want) return;
+    found[key] = true;
+    if (d.wallpaperPlugin !== want.plugin) { d.wallpaperPlugin = want.plugin; changed = true; }
+    d.currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];
+    if (want.plugin !== "org.kde.image") return;
+    if (want.image !== undefined && String(d.readConfig("Image")) !== want.image) { d.writeConfig("Image", want.image); changed = true; }
+    if (want.fill !== undefined && String(d.readConfig("FillMode")) !== String(want.fill)) { d.writeConfig("FillMode", want.fill); changed = true; }
+});
+print(JSON.stringify({changed: changed, previous: previous, missing: Object.keys(wanted).filter(function (k) { return !found[k]; })}));"""
+
+
+def plasma_wallpapers(wanted):
+    script = PLASMA_SCRIPT % json.dumps(wanted,ensure_ascii=False)
+    text = subprocess.check_output(['qdbus-qt6','org.kde.plasmashell','/PlasmaShell','org.kde.PlasmaShell.evaluateScript',script],
+                                   text=True, timeout=20, env=wayland_env())
+    result = json.loads(text.strip().splitlines()[-1])
+    if result['missing']: raise ValueError(f"Plasma has no desktop at {', '.join(result['missing'])}; layout changed while applying")
+    return result
+
+
+# Plasma's lock screen takes one wallpaper config for every screen; this plugin picks each screen's crop itself.
+LOCK_PLUGIN = 'io.github.netherguy4.PhysicalPanorama'
+LOCK_FILES = {'metadata.json': '{\n    "KPackageStructure": "Plasma/Wallpaper",\n    "KPlugin": {\n        "Description": "Shows this screen\'s physical-panorama crop; works on the desktop and the lock screen",\n        "Icon": "preferences-desktop-wallpaper",\n        "Id": "io.github.netherguy4.PhysicalPanorama",\n        "License": "MIT",\n        "Name": "Physical Panorama",\n        "Version": "1"\n    },\n    "X-KDE-ParentApp": "org.kde.plasmashell"\n}\n',
+              'contents/ui/main.qml': 'import QtCore\nimport QtQuick\nimport QtQuick.Window\nimport org.kde.plasma.plasmoid\n\nWallpaperItem {\n    id: root\n\n    Rectangle {\n        anchors.fill: parent\n        color: "black"\n    }\n\n    Image {\n        anchors.fill: parent\n        // physical-panorama publishes one crop per connector behind a stable symlink; Screen.name is the connector.\n        source: StandardPaths.writableLocation(StandardPaths.GenericStateLocation)\n            + "/physical-panorama/current/" + Screen.name + ".jpg"\n        fillMode: Image.PreserveAspectCrop\n        asynchronous: true\n        cache: false\n    }\n}\n'}
+
+
+def plasma_lockscreen():
+    package = DATA_HOME/'plasma/wallpapers'/LOCK_PLUGIN
+    for name,text in LOCK_FILES.items():
+        if not (package/name).is_file() or (package/name).read_text()!=text: atomic(package/name,text)
+    read = ['kreadconfig6','--file','kscreenlockerrc','--group','Greeter','--key','WallpaperPlugin']
+    current = subprocess.check_output(read,text=True,timeout=10).strip()
+    if current==LOCK_PLUGIN: return
+    backup = STATE/'backup-lockscreen.json'
+    if not backup.exists(): atomic(backup,json.dumps(dict(plugin=current)))
+    subprocess.run(['kwriteconfig6','--file','kscreenlockerrc','--group','Greeter','--key','WallpaperPlugin',LOCK_PLUGIN],check=True,timeout=10)
+
+
+def plasma_lockscreen_restore():
+    backup = STATE/'backup-lockscreen.json'
+    if not backup.is_file(): return
+    plugin = json.loads(backup.read_text()).get('plugin')
+    command = ['kwriteconfig6','--file','kscreenlockerrc','--group','Greeter','--key','WallpaperPlugin']
+    subprocess.run(command+([plugin] if plugin else ['--delete']),check=True,timeout=10)
+    backup.unlink()
+
+
+def apply_plasma(layout,generation):
+    current = STATE/'current'
+    published = current.is_symlink() and current.resolve()==generation.resolve()
+    if not published:
+        link = STATE/'current.new'
+        if link.is_symlink(): link.unlink()
+        link.symlink_to(generation.resolve(), target_is_directory=True)
+        link.replace(current)
+        os.utime(generation)
+    # Generation paths, not the stable symlink: Plasma reloads only when the URL changes.
+    wanted = {f"{round(o['position'][0])},{round(o['position'][1])}":
+              dict(plugin='org.kde.image',image=(generation.resolve()/(o['name']+'.jpg')).as_uri(),fill=2) for o in layout['outputs']}
+    result = plasma_wallpapers(wanted)
+    plasma_lockscreen()
+    backup = STATE/'backup-plasma.json'
+    if not backup.exists(): atomic(backup,json.dumps(result['previous'],indent=2,ensure_ascii=False))
+    return result['changed'] or not published
+
+
 def apply(layout,generation):
+    if DESKTOP=='plasma': return apply_plasma(layout,generation)
     names = [o['name'] for o in layout['outputs']]
     gallery = gallery_update(names)
     # Native-size crops need no scaling; Zoom and native formatting survive Settings' normalization.
@@ -334,20 +450,22 @@ def apply(layout,generation):
 def units(settings=None):
     interval = (settings or {}).get('interval',15)
     command = ' '.join('"'+str(part).replace('%','%%')+'"' for part in (sys.executable, Path(__file__).resolve()))
-    session = 'After=cosmic-session.target\nPartOf=cosmic-session.target\n'
+    target, desktop = ('graphical-session.target','Plasma') if DESKTOP=='plasma' else ('cosmic-session.target','COSMIC')
+    # KWin rewrites kwinoutputconfig.json and cosmic-comp outputs.ron whenever monitors are connected or rearranged.
+    watched = '%E/kwinoutputconfig.json' if DESKTOP=='plasma' else '%S/cosmic-comp/outputs.ron'
+    session = f'After={target}\nPartOf={target}\n'
     oneshot = '[Service]\nType=oneshot\nNice=15\nIOSchedulingClass=idle\nTimeoutStartSec=900\n'
     return {
         f'{APP}.service': f'[Unit]\nDescription=Switch to a random panorama\n{session}\n{oneshot}'
                           f'ExecStartPre={command} prepare\nExecStart={command} next --scheduled\n',
         # Interval edits restart the timer; use the full interval for its first trigger too.
-        f'{APP}.timer': '[Unit]\nDescription=Panorama slideshow\nPartOf=cosmic-session.target\n\n'
-                        f'[Timer]\nOnActiveSec={interval}min\nOnUnitActiveSec={interval}min\nAccuracySec=15s\nRandomizedDelaySec=15s\n\n[Install]\nWantedBy=cosmic-session.target\n',
+        f'{APP}.timer': f'[Unit]\nDescription=Panorama slideshow\nPartOf={target}\n\n'
+                        f'[Timer]\nOnActiveSec={interval}min\nOnUnitActiveSec={interval}min\nAccuracySec=15s\nRandomizedDelaySec=15s\n\n[Install]\nWantedBy={target}\n',
         # No default dependencies: WantedBy plus After on the same target would form an ordering cycle.
         f'{APP}-reload.service': f'[Unit]\nDescription=Re-fit the current panorama to the monitor layout\nDefaultDependencies=no\n{session}\n'
-                                 f'{oneshot}ExecStartPre=/usr/bin/sleep 2\nExecStart={command} fit\n\n[Install]\nWantedBy=cosmic-session.target\n',
-        # cosmic-comp rewrites outputs.ron whenever monitors are connected or rearranged.
-        f'{APP}-layout.path': f'[Unit]\nDescription=Watch the COSMIC monitor layout\nPartOf=cosmic-session.target\n\n'
-                              f'[Path]\nPathChanged=%S/cosmic-comp/outputs.ron\nUnit={APP}-reload.service\n\n[Install]\nWantedBy=cosmic-session.target\n',
+                                 f'{oneshot}ExecStartPre=/usr/bin/sleep 2\nExecStart={command} fit\n\n[Install]\nWantedBy={target}\n',
+        f'{APP}-layout.path': f'[Unit]\nDescription=Watch the {desktop} monitor layout\nPartOf={target}\n\n'
+                              f'[Path]\nPathChanged={watched}\nUnit={APP}-reload.service\n\n[Install]\nWantedBy={target}\n',
     }
 
 
@@ -394,10 +512,10 @@ def applet_status(settings):
     group = settings.get('group','all')
     selected = {row['id'] for row in eligible if group=='all' or row.get('group','default')==group}
     outputs = layout['outputs']
-    active = bool(outputs) and (STATE/'current').is_symlink() and all(
+    active = bool(outputs) and (STATE/'current').is_symlink() and (DESKTOP=='plasma' or all(
         (COSMIC/('output.'+output['name'])).is_file() and
         json.dumps(str(STATE/'current'/(output['name']+'.jpg')),ensure_ascii=False) in
-        (COSMIC/('output.'+output['name'])).read_text() for output in outputs)
+        (COSMIC/('output.'+output['name'])).read_text() for output in outputs))
     return dict(panorama=state.get('panorama'),title=state.get('title'),active=active,
                 slideshow=timer_active(),interval=settings.get('interval',15),group=group,
                 groups=[dict(id=name,count=sum(name=='all' or row.get('group','default')==name for row in eligible)) for name in groups],
@@ -457,6 +575,15 @@ def main():
         if args.command=='configure' and args.group is None:
             save_settings(settings)
             print(f"Slideshow interval: {settings['interval']} minutes"); return
+        if args.command=='restore' and DESKTOP=='plasma':
+            backup = STATE/'backup-plasma.json'
+            if not backup.is_file(): raise ValueError('No wallpaper backup')
+            previous = json.loads(backup.read_text())
+            plasma_wallpapers({key:{k:v for k,v in value.items() if v not in (None,'')} for key,value in previous.items()})
+            plasma_lockscreen_restore()
+            backup.unlink()
+            print('Automatic changes disabled; previous Plasma wallpapers restored')
+            return
         if args.command=='restore':
             if not (STATE/'backup').is_dir(): raise ValueError('No wallpaper backup')
             gallery = gallery_update([])
