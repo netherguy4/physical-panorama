@@ -27,6 +27,10 @@ SUFFIXES = {'.jpg','.jpeg','.png','.webp','.tif','.tiff','.avif'}
 Image.MAX_IMAGE_PIXELS = 300_000_000
 
 
+class PlasmaLayoutChanged(ValueError):
+    pass
+
+
 def atomic(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + '.tmp')
@@ -314,7 +318,7 @@ def plasma_wallpapers(wanted):
     text = subprocess.check_output(['qdbus-qt6','org.kde.plasmashell','/PlasmaShell','org.kde.PlasmaShell.evaluateScript',script],
                                    text=True, timeout=20, env=wayland_env())
     result = json.loads(text.strip().splitlines()[-1])
-    if result['missing']: raise ValueError(f"Plasma has no desktop at {', '.join(result['missing'])}; layout changed while applying")
+    if result['missing']: raise PlasmaLayoutChanged(f"Plasma has no desktop at {', '.join(result['missing'])}; layout changed while applying")
     return result
 
 
@@ -404,7 +408,9 @@ def units(settings=None):
                         f'[Timer]\nOnActiveSec={interval}min\nOnUnitActiveSec={interval}min\nAccuracySec=15s\nRandomizedDelaySec=15s\n\n[Install]\nWantedBy={target}\n',
         # No default dependencies: WantedBy plus After on the same target would form an ordering cycle.
         f'{APP}-reload.service': f'[Unit]\nDescription=Re-fit the current panorama to the monitor layout\nDefaultDependencies=no\n{session}\n'
-                                 f'{oneshot}ExecStartPre=/usr/bin/sleep 2\nExecStart={command} fit\n\n[Install]\nWantedBy={target}\n',
+                                 'After=plasma-plasmashell.service\nPartOf=plasma-plasmashell.service\n\n'
+                                 f'{oneshot}ExecStartPre=/usr/bin/sleep 2\nExecStart={command} fit\n\n'
+                                 f'[Install]\nWantedBy={target} plasma-plasmashell.service\n',
         f'{APP}-layout.path': f'[Unit]\nDescription=Watch the Plasma monitor layout\nPartOf={target}\n\n'
                               f'[Path]\nPathChanged=%E/kwinoutputconfig.json\nUnit={APP}-reload.service\n\n[Install]\nWantedBy={target}\n',
     }
@@ -549,7 +555,7 @@ def main():
             restart = settings.get('interval',15)!=old_interval and timer_active()
             if args.interval is not None: atomic(CONFIG,json.dumps(settings,indent=2)+'\n')
             install_units(settings)
-            systemctl('disable',f'{APP}-reload.service')
+            systemctl('enable',f'{APP}-reload.service')
             systemctl('enable','--now',f'{APP}.timer',f'{APP}-layout.path')
             if restart: systemctl('restart',f'{APP}.timer')
             print(f"Slideshow enabled: random panorama approximately every {settings.get('interval',15)} minutes"); return
@@ -573,7 +579,7 @@ def main():
                 atomic(CONFIG,json.dumps(settings,indent=2)+'\n')
                 return
         # Hotplug happens in steps (one output, then the rest); re-fit until the layout stops changing.
-        for _ in range(10):
+        for attempt in range(10):
             layout = calibrated_layout if args.command=='calibrate' else geometry(settings)
             rows = catalog(settings)
             group = args.group if args.group is not None else settings.get('group','all')
@@ -621,7 +627,12 @@ def main():
             generation=generation_path(row,layout,settings)
             if not ready(generation,layout):
                 prepare([row],layout,settings)
-            changed = apply(layout,generation)
+            try:
+                changed = apply(layout,generation)
+            except PlasmaLayoutChanged:
+                if args.command!='fit' or attempt==9: raise
+                time.sleep(2)
+                continue
             if row['id'] not in seen: seen.append(row['id'])
             if not history or history[-1]!=row['id']: history.append(row['id'])
             atomic(STATE/'state.json',json.dumps(dict(panorama=row['id'],title=row['title'],updated=time.time(),

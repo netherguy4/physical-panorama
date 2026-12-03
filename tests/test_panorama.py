@@ -184,6 +184,19 @@ with tempfile.TemporaryDirectory() as temporary:
  panorama.time.sleep=saved_sleep;panorama.geometry=lambda settings:small_layout
  assert [e[:2] for e in events]==[('apply','current'),('render','current'),('apply','current')]
  assert json.loads((panorama.STATE/'state.json').read_text())['layout']==changed_layout
+ events.clear()
+ def apply_after_plasma_catches_up(layout,generation):
+  if not events:
+   events.append(('desktop pending',))
+   raise panorama.PlasmaLayoutChanged('Plasma has no desktop at 0,0')
+  return traced_apply(layout,generation)
+ panorama.apply=apply_after_plasma_catches_up
+ panorama.geometry=lambda settings:changed_layout
+ panorama.time.sleep=lambda seconds:None
+ panorama.main()
+ assert [event[0] for event in events]==['desktop pending','apply']
+ panorama.apply=traced_apply
+ panorama.time.sleep=saved_sleep
  # fit crops the shown image even to a layout it is unsuitable for, instead of swapping it.
  original_framing=panorama.framing
  panorama.framing=lambda row,layout,settings:dict(original_framing(row,layout,settings),valid=row['id']!='current')
@@ -215,7 +228,7 @@ with tempfile.TemporaryDirectory() as temporary:
  assert events[-2:]==[('systemctl',['enable','physical-panorama-reload.service']),('systemctl',['enable','--now','physical-panorama-layout.path'])]
  events.clear();sys.argv=['panorama','slideshow'];panorama.main()
  # Units are unchanged, so no daemon-reload.
- assert events==[('systemctl',['disable','physical-panorama-reload.service']),('systemctl',['enable','--now','physical-panorama.timer','physical-panorama-layout.path'])]
+ assert events==[('systemctl',['enable','physical-panorama-reload.service']),('systemctl',['enable','--now','physical-panorama.timer','physical-panorama-layout.path'])]
  events.clear()
  sys.argv=['panorama','restore'];panorama.main()
  assert wallpaper_calls[-1]=={'0,0':{'plugin':'org.kde.image','image':'file:///original.jpg'}}
@@ -365,6 +378,8 @@ try: panorama.parse_kscreen(dict(outputs=[]));raise AssertionError('empty layout
 except ValueError: pass
 plasma_units=panorama.units({'interval':30})
 assert 'PathChanged=%E/kwinoutputconfig.json' in plasma_units['physical-panorama-layout.path']
+assert 'After=plasma-plasmashell.service\n' in plasma_units['physical-panorama-reload.service']
+assert 'WantedBy=graphical-session.target plasma-plasmashell.service\n' in plasma_units['physical-panorama-reload.service']
 assert 'WantedBy=graphical-session.target' in plasma_units['physical-panorama.timer'] and 'OnActiveSec=30min' in plasma_units['physical-panorama.timer']
 with tempfile.TemporaryDirectory() as directory:
     panorama.STATE=Path(directory)

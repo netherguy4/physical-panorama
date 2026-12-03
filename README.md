@@ -11,7 +11,7 @@ Built for KDE Plasma 6.
 - Physical layout from EDID detailed timings (KScreen's reported sizes are the fallback), with rotation and fractional scaling.
 - Pre-rendered native-resolution crops for each monitor. Displaying them is left to Plasma; no resident process.
 - Static mode (one fixed panorama) or slideshow mode (random panorama every 15 minutes).
-- Re-fits automatically after login and whenever monitors are connected or rearranged.
+- Re-fits automatically after login, after Plasma restarts, and when monitors are connected or rearranged.
 - Uses images from any folder; subfolders become groups.
 - Drag monitors and enter measured screen sizes and positions in the Plasma widget.
 - `restore` brings back the previous Plasma wallpapers.
@@ -72,10 +72,10 @@ physical-panorama login-screen          # Plasma: show the panorama on the login
 | Unit | Purpose |
 | --- | --- |
 | `physical-panorama.timer` / `.service` | slideshow: prepare cache, then switch |
-| `physical-panorama-reload.service` | runs `fit`; enabled at login in static mode |
+| `physical-panorama-reload.service` | both modes: runs `fit` at login and after `plasma-plasmashell.service` restarts |
 | `physical-panorama-layout.path` | both modes: starts the reload service when the compositor's output config changes (monitor hotplug or rearrangement): `~/.config/kwinoutputconfig.json` |
 
-Reconnecting monitors changes the layout in several steps. `fit` renders only the current image and keeps re-reading the layout until it is stable for two seconds, so it ends on the final arrangement rather than an intermediate one.
+Reconnecting monitors changes the layout in several steps. `fit` renders only the current image, retries while Plasma creates the desktops, and keeps re-reading the layout until it is stable for two seconds.
 
 The units start the same Python interpreter and script that ran the command, so re-run `static` or `slideshow` after moving the install.
 
