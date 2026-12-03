@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22">
+  <defs>
+    <clipPath id="screens">
+      <rect x="2" y="6" width="10" height="7"/>
+      <rect x="15" y="8" width="5" height="3"/>
+    </clipPath>
+  </defs>
+  <g fill="none" stroke="#000">
+    <rect x="1.5" y="5.5" width="11" height="8"/>
+    <rect x="14.5" y="7.5" width="6" height="4"/>
+    <path d="M7 13.5v3M4.5 16.5h5M17.5 11.5v5M15.5 16.5h4"/>
+  </g>
+  <path clip-path="url(#screens)" d="M1 13.5 4.5 9.5l2 2 3.5-4 3 3.5 3.5-2 2 1.5 2.5-2.5v6H1z"/>
+</svg>

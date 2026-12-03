@@ -1,0 +1,136 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-03T00:00:00+00:00",
+  "title": "Design System: Physical Panorama Plasma Applet",
+  "extensions": {
+    "colorMeta": {
+      "monitor-bezel": {
+        "role": "neutral",
+        "displayName": "Monitor Bezel Black",
+        "canonical": "#16181a",
+        "purpose": "Monitor frames; hover-caption backing at 80% alpha. Fixed regardless of theme."
+      },
+      "unlit-panel": {
+        "role": "neutral",
+        "displayName": "Unlit Panel Grey",
+        "canonical": "#2a2e32",
+        "purpose": "Monitor with no crop yet."
+      },
+      "on-panel": {
+        "role": "neutral",
+        "displayName": "Panel White",
+        "canonical": "#ffffff",
+        "purpose": "Connector names on unlit panels (70% alpha) and hover captions."
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "Kirigami Heading 4, Primary",
+        "purpose": "Panorama title; wraps, elides after two lines; configured interface font."
+      },
+      "secondary": {
+        "displayName": "Kirigami smallFont at 0.7 opacity",
+        "purpose": "Eligible-image count and two-minute busy note."
+      },
+      "desk-label": {
+        "displayName": "Kirigami smallFont",
+        "purpose": "Unlit-panel connector names and hover captions on fixed dark backings."
+      },
+      "body": {
+        "displayName": "Plasma default label font",
+        "purpose": "Form labels, buttons, messages."
+      }
+    },
+    "motion": [
+      {
+        "name": "busy-dim",
+        "value": "opacity 1 -> 0.55, Kirigami.Units.longDuration, OutCubic",
+        "purpose": "Desk arrangement while an action runs."
+      },
+      {
+        "name": "crop-crossfade",
+        "value": "opacity 0 -> 1, Kirigami.Units.veryLongDuration, OutCubic",
+        "purpose": "New crop fades in only after it has decoded; old crop stays underneath."
+      },
+      {
+        "name": "caption-fade",
+        "value": "opacity, Kirigami.Units.shortDuration",
+        "purpose": "Hover caption on a lit monitor."
+      }
+    ],
+    "nativePlatform": {
+      "library": "Plasma 6 (PlasmaComponents 3, PlasmaExtras, Kirigami)",
+      "source": "plasma/package/contents/ui/main.qml, DeskView.qml, CrossfadeImage.qml; plasma/package/contents/icons/panorama.svg; plasma/po/ru.po",
+      "themeAuthority": "Runtime Kirigami/Plasma color roles, interface font, Kirigami.Units spacing, grid unit, durations and corner radius; theme icon names. Px values in the frontmatter are default-scale equivalents of named units.",
+      "previewLimit": "Native QML components have no faithful standalone HTML/CSS implementation; web previews and synthesized tonal ramps are omitted except for the app-owned desk view.",
+      "verification": "headless renders in an isolated nested `kwin_wayland --virtual` with `plasmawindowed` (no popup margins; the 500x500 window makes vertical spread an artifact), Russian translation loaded from the package, in light (Breeze default) and dark (owner's kdeglobals) themes. States covered: single-monitor real status; three-monitor desk view with a continuous image across seams; empty group (unlit panels, information message, disabled transport); first-read error placeholder with Retry; login-screen button visible when `login_screen` is false; panel icon mask recolor with textColor and highlightColor at 22/32/64 px. Unverified: live panel popup sizing and margins, hover caption, busy dim and BusyIndicator, crossfade on change, wheel and middle click on the panel icon, keyboard focus on the compact icon, and the pkexec dialog from the login-screen button. A finish review ran and its fixes are in the shipped code: stable count-model delegates with unchanged-status dedupe so crossfades survive 5 s polls; Primary heading; caption without repeated group or mode; PlaceholderMessage error; localized action/read error prefix; keyboard access on the compact icon; caption width clamp; icon shifted 1 px down; right-aligned colon form labels."
+    }
+  },
+  "components": [
+    {
+      "name": "Compact Icon",
+      "kind": "custom",
+      "description": "Kirigami.Icon mask of panorama.svg recolored by textColor/highlightColor; click or keyboard toggles the popup, middle click and wheel step; dims to 0.5 under a BusyIndicator while working."
+    },
+    {
+      "name": "Desk View",
+      "kind": "custom",
+      "refersTo": "monitor-frame",
+      "description": "Monitors at physical size and position, each with its own crossfading crop; unlit panels show the connector; hover caption names connector and diagonal.",
+      "html": "<div class=\"ds-desk\"><div class=\"ds-monitor\" style=\"width:180px;height:101px\"><span class=\"ds-caption\">DP-1, 27.0″</span></div><div class=\"ds-monitor ds-unlit\" style=\"width:120px;height:68px\"><span class=\"ds-connector\">HDMI-A-1</span></div></div>",
+      "css": ".ds-desk { display: flex; align-items: flex-end; gap: 6px; padding: 2px; } .ds-monitor { position: relative; background: linear-gradient(#8aa6c1, #3f5a46); box-shadow: 0 0 0 2px #16181a; } .ds-unlit { background: #2a2e32; display: flex; align-items: center; justify-content: center; } .ds-connector { color: rgba(255,255,255,0.7); font-size: 0.85em; } .ds-caption { position: absolute; left: 4px; bottom: 4px; padding: 2px 4px; border-radius: 5px; background: rgba(22,24,26,0.8); color: #fff; font-size: 0.85em; opacity: 0; transition: opacity 0.1s; } .ds-monitor:hover .ds-caption { opacity: 1; }"
+    },
+    {
+      "name": "Transport",
+      "kind": "button",
+      "description": "Plasma Components buttons with media icons and labels, equal widths; native hover/focus/disabled states; disabled while work runs."
+    },
+    {
+      "name": "Group and Interval",
+      "kind": "input",
+      "description": "Plasma ComboBoxes behind right-aligned colon labels; group counts, current group always listed; 5/15/30/60-minute presets plus the configured value."
+    },
+    {
+      "name": "Feedback Messages",
+      "kind": "custom",
+      "description": "BusyIndicator while loading; PlaceholderMessage with Retry for a failed first read; Error InlineMessage with prefixed reason and Retry later; Information InlineMessage for an empty group."
+    },
+    {
+      "name": "Login Screen Button",
+      "kind": "button",
+      "description": "Flat button with system-lock-screen icon, shown only while the login screen lacks the panorama; tooltip warns of the one-time administrator password."
+    }
+  ],
+  "narrative": {
+    "northStar": "Native Plasma control over a scale model of the desk",
+    "overview": "A native Plasma 6 plasmoid for physical-panorama. Everything except the desk view comes from the running Plasma theme: Plasma Components, Kirigami headings, inline messages, placeholder messages, Breeze-family icons and the configured interface font. The one app-owned surface is the desk view, which draws each monitor at its physical size and position with the crop it is actually showing, so the image visibly continues across bezels.",
+    "keyCharacteristics": [
+      "Native theme roles, fonts, icon names and spacing units everywhere except the desk view.",
+      "Desk view first, status second, transport third, configuration last.",
+      "Explicit loading, busy, empty, first-read error and action error states, each with its own native component."
+    ],
+    "rules": [
+      {
+        "name": "The Native Authority Rule",
+        "body": "Theme roles stay live; screenshot colors are evidence of a fixture, not fixed app tokens.",
+        "section": "colors"
+      },
+      {
+        "name": "The Real Hardware Rule",
+        "body": "Desk-view colors depict physical monitors, which have dark frames whatever the desktop theme; they never follow the theme and never leak into popup chrome.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do use Kirigami units, theme fonts and theme icon names for all popup chrome.",
+      "Do keep Repeater delegates stable across polls so crossfades are not restarted.",
+      "Do preserve action errors across automatic status refreshes until retry or another action.",
+      "Do translate every visible string through i18n/i18nc/i18np with a context for short labels."
+    ],
+    "donts": [
+      "Don't apply theme colors to the desk view or desk-view colors to popup chrome.",
+      "Don't freeze theme colors, fonts, radii or spacing into app-specific replacements.",
+      "Don't treat headless fixtures as proof of live panel popup integration."
+    ]
+  }
+}

@@ -13,12 +13,21 @@ import tempfile
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import physical_panorama as panorama
-panorama.DESKTOP='cosmic'
 from PIL import Image
-from physical_panorama import parse_layout,physical_layout,framing,source_box
+from physical_panorama import parse_kscreen,physical_layout,framing,source_box
 
-text=Path(__file__).with_name('layout.kdl').read_text()
-outputs=parse_layout(text)
+def kscreen(name,width,height,x,y,scale,rotation,mm,priority,enabled=True):
+    return dict(name=name,enabled=enabled,connected=True,currentModeId='1',rotation=rotation,scale=scale,priority=priority,
+                pos=dict(x=x,y=y),sizeMM=dict(width=mm[0],height=mm[1]),
+                modes=[dict(id='0',size=dict(width=640,height=480),refreshRate=60.0),
+                       dict(id='1',size=dict(width=width,height=height),refreshRate=119.88)])
+def outputs_at(left_y=230,right_y=480,rotation=1,internal=True):
+    return parse_kscreen(dict(outputs=[
+        kscreen('DP-1',3840,2160,1920,0,1.5,rotation,(600,340),1),
+        kscreen('HDMI-A-1',1920,1080,0,left_y,1.0,rotation,(540,310),2),
+        kscreen('eDP-1',1920,1200,4480,right_y,1.25,rotation,(300,190),3,enabled=internal)]))
+
+outputs=outputs_at()
 layout=physical_layout(outputs,{})
 assert layout['canvas_logical']==[6016,1440]
 assert layout['canvas_mm']==[1440,340]
@@ -27,7 +36,7 @@ left,center,right=(byname[x] for x in ('HDMI-A-1','DP-1','eDP-1'))
 assert left['physical_position'][0]+left['mm'][0]==center['physical_position'][0]
 assert center['physical_position'][0]+center['mm'][0]==right['physical_position'][0]
 assert abs(right['physical_position'][1]+right['mm'][1]-center['physical_position'][1]-center['mm'][1])<1e-9
-aligned_top=physical_layout(parse_layout(text.replace('position 4480 480','position 4480 0')), {})
+aligned_top=physical_layout(outputs_at(right_y=0), {})
 top_byname={o['name']:o for o in aligned_top['outputs']}
 assert top_byname['eDP-1']['physical_position'][1]==top_byname['DP-1']['physical_position'][1]
 frame=framing(dict(width=14400,height=3400),layout,{})
@@ -41,18 +50,18 @@ for a,b in ((left,center),(center,right)):
  assert abs(ay-by)<1e-9
 assert not framing(dict(width=1920,height=1080),layout,{})['valid']
 assert not framing(dict(width=9000,height=9000),layout,{})['valid']
-rotated=parse_layout(text.replace('transform "normal"','transform "90"'))
+rotated=outputs_at(rotation=2)
 rotated_left=next(o for o in rotated if o['name']=='HDMI-A-1')
 assert rotated_left['pixels']==[1080,1920] and rotated_left['mm']==[310,540]
-stacked=copy.deepcopy(parse_layout(text))
+stacked=outputs_at()
 for index,o in enumerate(stacked):o['position']=[-100,index*1500-400]
 changed=physical_layout(stacked,{})
 assert changed['canvas_mm']!=layout['canvas_mm']
 assert all(min(o['physical_position'])>=0 for o in changed['outputs'])
-assert len(parse_layout(text.replace('"eDP-1" enabled=#true','"eDP-1" enabled=#false')))==2
-missing=copy.deepcopy(parse_layout(text));missing[0]['mm']=[0,0]
+assert len(outputs_at(internal=False))==2
+missing=outputs_at();missing[0]['mm']=[0,0]
 assert physical_layout(missing,{})['outputs'][0]['size_fallback']
-calibrated=physical_layout(parse_layout(text),{'monitors':{'HDMI-A-1':{'offset_mm':[0,5]}}})
+calibrated=physical_layout(outputs_at(),{'monitors':{'HDMI-A-1':{'offset_mm':[0,5]}}})
 calibrated_left=next(o for o in calibrated['outputs'] if o['name']=='HDMI-A-1')
 assert abs(calibrated_left['physical_position'][1]-left['physical_position'][1]-5)<1e-9
 edid=bytearray(128);edid[:8]=bytes.fromhex('00ffffffffffff00')
@@ -66,14 +75,14 @@ corrupt=bytearray(edid);corrupt[20]^=1
 assert panorama.edid_size(corrupt,[1920,1080]) is None
 with tempfile.TemporaryDirectory() as directory:
  connector=Path(directory)/'card1-HDMI-A-1';connector.mkdir();(connector/'edid').write_bytes(edid)
- refined=panorama.refine_sizes(parse_layout(text),Path(directory))
+ refined=panorama.refine_sizes(outputs_at(),Path(directory))
  assert next(o for o in refined if o['name']=='HDMI-A-1')['mm']==[543,302]
- refined=panorama.refine_sizes(parse_layout(text.replace('transform "normal"','transform "90"')),Path(directory))
+ refined=panorama.refine_sizes(outputs_at(rotation=2),Path(directory))
  assert next(o for o in refined if o['name']=='HDMI-A-1')['mm']==[302,543]
 physical_settings={'monitors':{'DP-1':{'position_mm':[0,0]},'HDMI-A-1':{'position_mm':[-560,30]},'eDP-1':{'position_mm':[625,150]}}}
-measured=physical_layout(parse_layout(text),physical_settings)
+measured=physical_layout(outputs_at(),physical_settings)
 assert measured['canvas_mm']==[1485,340]
-virtual_moved=parse_layout(text.replace('position 0 230','position 0 500').replace('position 4480 480','position 4480 100'))
+virtual_moved=outputs_at(left_y=500,right_y=100)
 remeasured=physical_layout(virtual_moved,physical_settings)
 assert [o['physical_position'] for o in measured['outputs']]==[o['physical_position'] for o in remeasured['outputs']]
 byname={o['name']:o for o in measured['outputs']}
@@ -83,55 +92,19 @@ with tempfile.TemporaryDirectory() as temporary:
  root=Path(temporary)
  panorama.STATE=root/'state';panorama.STATE.mkdir()
  panorama.CONFIG_HOME=root/'xdg-config'
- panorama.COSMIC=root/'config';panorama.COSMIC.mkdir()
  panorama.UNITS=root/'units'
- gallery=panorama.CONFIG_HOME/'cosmic/com.system76.CosmicSettings.Wallpaper/v1/custom-images'
- gallery.parent.mkdir(parents=True)
- custom=str(root/'Обои, ] "quoted" \\image.jpg')
- gallery.write_text('[\n    '+json.dumps(custom,ensure_ascii=False)+',\n]\n')
- (panorama.COSMIC/'all').write_text('original wallpaper')
- for name in ('first','second'):
-  generation=root/name;generation.mkdir()
-  for output in layout['outputs']:(generation/(output['name']+'.jpg')).write_text(name)
-  assert panorama.apply(layout,generation)
-  assert all((panorama.STATE/'current'/(o['name']+'.jpg')).read_text()==name for o in layout['outputs'])
-  assert (panorama.COSMIC/'same-on-all').read_text().strip()=='false'
-  registered=json.loads(gallery.read_text())
-  assert registered==[custom]+[str(panorama.STATE/'current'/(o['name']+'.jpg')) for o in layout['outputs']]
-  assert all(Path(image).is_file() for image in registered[1:])
- assert (panorama.STATE/'backup/all').read_text()=='original wallpaper'
- # Re-applying an unchanged generation must not trigger another COSMIC reload.
- assert not panorama.apply(layout,generation)
- # Settings uses native RON formatting and may reorder the same connector set.
- native='[\n'+''.join('    '+json.dumps(o['name'])+',\n' for o in reversed(layout['outputs']))+']\n'
- (panorama.COSMIC/'backgrounds').write_text(native)
- for output in layout['outputs']:
-  entry=panorama.COSMIC/('output.'+output['name'])
-  entry.write_text(entry.read_text().rstrip())
- assert 'scaling_mode: Zoom,' in (panorama.COSMIC/'output.DP-1').read_text()
- assert not panorama.apply(layout,generation)
- assert (panorama.COSMIC/'backgrounds').read_text()==native
- before=(panorama.COSMIC/'backgrounds').stat().st_mtime_ns
- gallery.write_text('[]')
- assert not panorama.apply(layout,generation)
- assert (panorama.COSMIC/'backgrounds').stat().st_mtime_ns==before
- assert json.loads(gallery.read_text())==registered[1:]
- # Native RON escaping must survive a round trip without changing unrelated image paths.
- gallery.write_text(r'''["/pictures/it\'s.jpg", "/pictures/\u{202e}space.jpg", "/pictures/literal\\u{41}.jpg", "/pictures/\u{8}control.jpg",]''')
- assert not panorama.apply(layout,generation)
- normalized=gallery.read_text()
- assert "it's.jpg" in normalized and '\u202espace.jpg' in normalized
- assert r'literal\\u{41}.jpg' in normalized and r'\u{8}control.jpg' in normalized
- assert panorama.gallery_update([o['name'] for o in layout['outputs']]) is None
- gallery.write_text('not a path list')
- try: panorama.apply(layout,generation);raise AssertionError('invalid gallery accepted')
- except ValueError: pass
- assert gallery.read_text()=='not a path list'
- assert (panorama.COSMIC/'backgrounds').stat().st_mtime_ns==before
- gallery.write_text(json.dumps(registered,ensure_ascii=False))
- (panorama.COSMIC/'output.DP-1').write_text('changed in Settings')
- assert panorama.apply(layout,generation)
- small_layout=dict(canvas_mm=[100,50],outputs=[dict(name='test',pixels=[100,50],mm=[100,50],physical_position=[0,0])])
+ panorama.LOGIN=root/'login'
+ original_lockscreen=panorama.plasma_lockscreen
+ original_lockscreen_restore=panorama.plasma_lockscreen_restore
+ panorama.plasma_lockscreen=lambda:None
+ panorama.plasma_lockscreen_restore=lambda:None
+ wallpaper_calls=[]
+ def record_wallpapers(wanted):
+  wallpaper_calls.append(wanted)
+  return dict(changed=True,previous={'0,0':{'plugin':'org.kde.image','image':'file:///original.jpg'}},missing=[])
+ original_wallpapers=panorama.plasma_wallpapers
+ panorama.plasma_wallpapers=record_wallpapers
+ small_layout=dict(canvas_mm=[100,50],outputs=[dict(name='test',position=[0,0],pixels=[100,50],mm=[100,50],physical_position=[0,0])])
  for mode,color in [('RGB',(20,40,60)),('L',80)]:
   source=root/(mode+'.png');Image.new(mode,(200,100),color).save(source)
   row=dict(id=mode,file=source.name,path=str(source),width=200,height=100)
@@ -233,7 +206,7 @@ with tempfile.TemporaryDirectory() as temporary:
  sys.argv=['panorama','static'];panorama.main()
  units=panorama.units()
  assert all((panorama.UNITS/name).read_text()==body for name,body in units.items())
- assert sys.executable in units['physical-panorama.service'] and 'PathChanged=%S/cosmic-comp/outputs.ron' in units['physical-panorama-layout.path']
+ assert sys.executable in units['physical-panorama.service'] and 'PathChanged=%E/kwinoutputconfig.json' in units['physical-panorama-layout.path']
  assert '.py" fit\n' in units['physical-panorama-reload.service']
  assert events[0]==('systemctl',['daemon-reload'])
  assert ('systemctl',['disable','--now','physical-panorama.timer','physical-panorama-layout.path']) in events
@@ -243,11 +216,8 @@ with tempfile.TemporaryDirectory() as temporary:
  # Units are unchanged, so no daemon-reload.
  assert events==[('systemctl',['disable','physical-panorama-reload.service']),('systemctl',['enable','--now','physical-panorama.timer','physical-panorama-layout.path'])]
  events.clear()
- added=str(root/'added-later.jpg')
- gallery.write_text(json.dumps(json.loads(gallery.read_text())+[added],ensure_ascii=False))
  sys.argv=['panorama','restore'];panorama.main()
- assert json.loads(gallery.read_text())==[custom,added]
- assert (panorama.COSMIC/'all').read_text()=='original wallpaper'
+ assert wallpaper_calls[-1]=={'0,0':{'plugin':'org.kde.image','image':'file:///original.jpg'}}
  # Applet operations use isolated files and systemctl replies, never the live session.
  running=[False]
  def systemctl_reply(command,**kwargs):
@@ -274,7 +244,10 @@ with tempfile.TemporaryDirectory() as temporary:
  call('configure','--group','all','--interval','30')
  assert json.loads(panorama.CONFIG.read_text())['custom']=={'preserve':True}
  assert 'OnUnitActiveSec=30min' in (panorama.UNITS/'physical-panorama.timer').read_text()
- assert json.loads(call('status','--json'))['active']
+ status=json.loads(call('status','--json'))
+ assert status['active'] and status['login_screen'] is False
+ # Desk view: every live screen has its physical rect and an existing crop of the shown generation.
+ assert status['screens'] and all(len(screen['rect'])==4 and Path(screen['image']).is_file() for screen in status['screens'])
  call('next','--id','other1');call('next','--id','other2')
  assert json.loads(call('status','--json'))['can_previous']
  call('previous')
@@ -317,15 +290,49 @@ with tempfile.TemporaryDirectory() as temporary:
    try: call('configure','--interval',interval);raise AssertionError('invalid interval accepted')
    except SystemExit as error: assert error.code==2
   assert panorama.CONFIG.read_text()==before
+ # Calibration saves detected connectors only and re-fits the current panorama even if it stops fitting.
+ panorama.live_outputs=outputs_at
+ settings=json.loads(panorama.CONFIG.read_text())
+ settings['monitors']={'disconnected':{'size_mm':[20,30]},'DP-1':{'offset_mm':[20,10]}}
+ panorama.CONFIG.write_text(json.dumps(settings))
+ before=json.loads((panorama.STATE/'state.json').read_text())
+ rects={'DP-1':[0,0,590,335],'HDMI-A-1':[630,40,550,310],'eDP-1':[-350,245,310,190]}
+ call('calibrate','--monitors',json.dumps(rects))
+ calibrated=json.loads((panorama.STATE/'state.json').read_text())
+ assert calibrated['panorama']==before['panorama'] and calibrated['history']==before['history']
+ assert calibrated['generation']!=before['generation'] and calibrated['layout']['canvas_mm']==[1530,435]
+ assert next(o['physical_position'] for o in calibrated['layout']['outputs'] if o['name']=='DP-1')==[350,0]
+ settings=json.loads(panorama.CONFIG.read_text())
+ assert settings['monitors']['DP-1']=={'position_mm':[0,0],'size_mm':[590,335]}
+ assert settings['monitors']['disconnected']=={'size_mm':[20,30]} and settings['custom']=={'preserve':True}
+ before=panorama.CONFIG.read_text()
+ for invalid in ({'DP-1':[0,0,1,1]},dict(rects,**{'DP-1':[0,0,0,1]}),dict(rects,**{'DP-1':[0,0,float('nan'),1]})):
+  try: call('calibrate','--monitors',json.dumps(invalid));raise AssertionError('invalid calibration accepted')
+  except ValueError: pass
+ assert panorama.CONFIG.read_text()==before
+ # A vanished desktop must leave the published crops and calibration in place.
+ current=(panorama.STATE/'current').resolve()
+ def missing_desktop(wanted): raise ValueError('Plasma has no desktop at 0,0')
+ panorama.plasma_wallpapers=missing_desktop
+ try: call('calibrate','--monitors',json.dumps(dict.fromkeys(rects)));raise AssertionError('missing desktop accepted')
+ except ValueError: pass
+ panorama.plasma_wallpapers=record_wallpapers
+ assert panorama.CONFIG.read_text()==before and (panorama.STATE/'current').resolve()==current
+ call('calibrate','--monitors',json.dumps(dict.fromkeys(rects)))
+ assert json.loads(panorama.CONFIG.read_text())['monitors']=={'disconnected':{'size_mm':[20,30]}}
+ assert json.loads((panorama.STATE/'state.json').read_text())['layout']['canvas_mm']==[1440,340]
+ call('restore')
+ panorama.CONFIG.write_text(json.dumps({'images':str(root/'missing')}))
+ events.clear()
+ call('calibrate','--monitors',json.dumps(rects))
+ assert events==[] and 'DP-1' in json.loads(panorama.CONFIG.read_text())['monitors']
  panorama.subprocess.run=original_run;sys.argv=saved_argv
-print('PASS: native modes, fractional scale, offsets, unequal physical sizes, continuous seams, rotation, stacking, disabled outputs, EDID, calibration, suitability, folder/manifest catalogs, units, idempotent apply, gallery registration/restore, native RON escapes, stepwise hotplug, multi-layout cache')
+ panorama.plasma_wallpapers=original_wallpapers
+ panorama.plasma_lockscreen=original_lockscreen
+ panorama.plasma_lockscreen_restore=original_lockscreen_restore
+print('PASS: native modes, fractional scale, offsets, unequal physical sizes, continuous seams, rotation, stacking, disabled outputs, EDID, calibration, suitability, folder/manifest catalogs, units, restore, stepwise hotplug, multi-layout cache')
 
 # KDE Plasma backend: KScreen layout, units and wallpaper writes (plasmashell is mocked).
-def kscreen(name,width,height,x,y,scale,rotation,mm,priority,enabled=True):
-    return dict(name=name,enabled=enabled,connected=True,currentModeId='1',rotation=rotation,scale=scale,priority=priority,
-                pos=dict(x=x,y=y),sizeMM=dict(width=mm[0],height=mm[1]),
-                modes=[dict(id='0',size=dict(width=640,height=480),refreshRate=60.0),
-                       dict(id='1',size=dict(width=width,height=height),refreshRate=119.88)])
 screens=dict(outputs=[kscreen('DP-1',3840,2160,1920,0,1.5,1,(597,336),1),kscreen('HDMI-A-1',1920,1080,0,0,1.0,2,(531,299),2),
                       kscreen('eDP-1',1920,1200,4480,480,1.25,1,(302,189),3),kscreen('DP-2',1920,1080,0,0,1,1,(1,1),4,enabled=False)])
 plasma_outputs={o['name']:o for o in panorama.parse_kscreen(screens)}
@@ -337,10 +344,8 @@ try: panorama.parse_kscreen(dict(outputs=[kscreen('DP-1;x',1920,1080,0,0,1,1,(1,
 except ValueError: pass
 try: panorama.parse_kscreen(dict(outputs=[]));raise AssertionError('empty layout accepted')
 except ValueError: pass
-panorama.DESKTOP='plasma'
 plasma_units=panorama.units({'interval':30})
 assert 'PathChanged=%E/kwinoutputconfig.json' in plasma_units['physical-panorama-layout.path']
-assert all('cosmic' not in body for body in plasma_units.values())
 assert 'WantedBy=graphical-session.target' in plasma_units['physical-panorama.timer'] and 'OnActiveSec=30min' in plasma_units['physical-panorama.timer']
 with tempfile.TemporaryDirectory() as directory:
     panorama.STATE=Path(directory)
@@ -385,6 +390,5 @@ with tempfile.TemporaryDirectory() as directory:
     panorama.plasma_lockscreen_restore()
     assert 'plugin' not in lock_config and not (panorama.STATE/'backup-lockscreen.json').exists()
     panorama.subprocess.run,panorama.subprocess.check_output=saved_run,saved_output
-panorama.DESKTOP='cosmic'
 print('plasma backend ok')
 
