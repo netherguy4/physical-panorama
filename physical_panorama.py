@@ -284,16 +284,18 @@ def prune(rows,layout,settings,keep_days=30):
 # Plasma desktops are matched to outputs by logical position; scripting exposes no connector names.
 PLASMA_SCRIPT = """(function () {
 var wanted = %s, found = {}, changed = false, previous = {}, targets = [];
-desktops().forEach(function (d) {
-    if (d.screen < 0 || d.screen >= screenCount) return;
-    var g = screenGeometry(d.screen), key = Math.round(g.x) + "," + Math.round(g.y);
+// desktops() omits containments without an activity ID.
+for (var screen = 0; screen < screenCount; screen++) {
+    var d = desktopForScreen(screen);
+    if (!d || d.screen !== screen) continue;
+    var g = screenGeometry(screen), key = Math.round(g.x) + "," + Math.round(g.y);
     d.currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];
     previous[key] = {plugin: d.wallpaperPlugin, image: d.readConfig("Image"), fill: d.readConfig("FillMode")};
     var want = wanted[key];
-    if (!want) return;
+    if (!want) continue;
     found[key] = true;
     targets.push({desktop: d, wallpaper: want});
-});
+}
 var missing = Object.keys(wanted).filter(function (key) { return !found[key]; });
 if (!missing.length) targets.forEach(function (target) {
     var d = target.desktop, want = target.wallpaper;

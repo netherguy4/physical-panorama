@@ -7,6 +7,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import threading
 import tempfile
@@ -333,6 +334,24 @@ with tempfile.TemporaryDirectory() as temporary:
 print('PASS: native modes, fractional scale, offsets, unequal physical sizes, continuous seams, rotation, stacking, disabled outputs, EDID, calibration, suitability, folder/manifest catalogs, units, restore, stepwise hotplug, multi-layout cache')
 
 # KDE Plasma backend: KScreen layout, units and wallpaper writes (plasmashell is mocked).
+if shutil.which('node'):
+    subprocess.run(['node', '-'], check=True, text=True, input='''
+const assert = require('node:assert/strict');
+const screens = [0, 1, 2].map(screen => ({
+    screen, activity: screen === 2 ? '' : 'default', wallpaperPlugin: 'org.kde.image',
+    readConfig: () => '', writeConfig(key, value) { this[key] = value; },
+}));
+const screenCount = screens.length;
+const screenGeometry = screen => ({x: screen * 100, y: 0});
+const desktopForScreen = screen => screens[screen];
+const desktops = () => screens.filter(desktop => desktop.activity);
+const print = text => assert.deepEqual(JSON.parse(text).missing, []);
+''' + panorama.PLASMA_SCRIPT % json.dumps({
+        f'{i * 100},0': dict(plugin='org.kde.image', image=f'crop-{i}') for i in range(3)
+    }) + '''
+assert.deepEqual(screens.map(desktop => desktop.Image), ['crop-0', 'crop-1', 'crop-2']);
+''')
+
 screens=dict(outputs=[kscreen('DP-1',3840,2160,1920,0,1.5,1,(597,336),1),kscreen('HDMI-A-1',1920,1080,0,0,1.0,2,(531,299),2),
                       kscreen('eDP-1',1920,1200,4480,480,1.25,1,(302,189),3),kscreen('DP-2',1920,1080,0,0,1,1,(1,1),4,enabled=False)])
 plasma_outputs={o['name']:o for o in panorama.parse_kscreen(screens)}
